@@ -357,6 +357,9 @@ struct ShapeImpl : Shape
 
     void addCircle(float cx, float cy, float rx, float ry, bool cw)
     {
+#if defined(THORVG_GL_ENGINE_SUPPORT) || defined(THORVG_WG_ENGINE_SUPPORT)
+        rs.path.ellipse = rs.path.cmds.empty();
+#endif
         rs.path.addCircle(cx, cy, rx, ry, cw);
         impl.mark(RenderUpdateFlag::Path);
     }
