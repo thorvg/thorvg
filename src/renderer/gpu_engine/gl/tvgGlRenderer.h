@@ -33,7 +33,9 @@
 #include "tvgGlEffect.h"
 #include "tvgGlStateCache.h"
 #include "tvgGlSolidBatch.h"
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
 #include "tvgGlStencilCoverBatch.h"
+#endif
 
 struct GlRenderer : RenderMethod
 {
@@ -82,6 +84,15 @@ struct GlRenderer : RenderMethod
     void disposeTexture(GLuint texId);
 
     TextureMgr textures;
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    GlCoverageAtlas coverageAtlas;
+    Inlist<GlShape> coverageShapes;
+    Inlist<GlImage> coverageImages;
+    static CoverageStatus clipCoverage(CoverageMap& map, const Array<RenderData>& clips);
+    bool stageCoverage(GlCoverageMap& coverage);
+    void bindCoverage(GlRenderTask* task, const GlCoverageMap& coverage);
+
+#endif
 
     GlRenderer(); 
     ~GlRenderer();
@@ -102,8 +113,10 @@ struct GlRenderer : RenderMethod
     inline void submitGradient(GlRenderTask* task, GlShape& shape, RenderUpdateFlag flag, bool opaque, const RenderRegion& viewBounds);
     void drawPrimitive(GlShape& sdata, const RenderColor& c, RenderUpdateFlag flag, int32_t depth);
     void drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFlag flag, int32_t depth);
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
     static bool skipClips(const Array<RenderData>& clips);
     void drawClip(Array<RenderData>& clips, const RenderRegion& viewBounds);
+#endif
 
     GlRenderPass* currentPass();
 
@@ -127,7 +140,6 @@ struct GlRenderer : RenderMethod
     GlStageBuffer mGpuBuffer;
     GlRenderTarget mRootTarget;
     GlEffect mEffect;
-    Array<GlShape*> mPendingShapes;
     GlPrograms mPrograms;
 
     Array<GlRenderTargetPool*> mComposePool;
@@ -135,7 +147,10 @@ struct GlRenderer : RenderMethod
     Array<GlRenderPass*> mRenderPassStack;
     Array<GlCompositor*> mComposeStack;
     GlSolidBatch mSolidBatch;
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
+    Array<GlShape*> mPendingShapes;
     GlStencilCoverBatch mStencilCoverBatch;
+#endif
 
     //Disposed resources. They should be released on synced call.
     struct {

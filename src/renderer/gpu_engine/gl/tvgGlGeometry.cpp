@@ -23,8 +23,10 @@
 #include "tvgGlCommon.h"
 #include "tvgGlGpuBuffer.h"
 #include "tvgGlRenderTask.h"
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
 #include "tvgGlTessellator.h"
 #include "tvgGpuTessellator.h"
+#endif
 
 /************************************************************************/
 /* GlIntersector                                                        */
@@ -46,6 +48,7 @@ bool GlIntersector::intersect(const tvg::Array<tvg::RenderData>& clips, const Po
     return true;
 }
 
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
 bool GlIntersector::intersect(const GlShape* shape, const RenderRegion& region)
 {
     const auto& geometry = shape->geometry;
@@ -76,6 +79,7 @@ bool GlIntersector::intersect(const GlShape* shape, const RenderRegion& region)
     }
     return false;
 }
+#endif
 
 bool GlIntersector::intersect(const GlImage* image, const RenderRegion& region)
 {
@@ -105,6 +109,7 @@ bool GlIntersector::intersect(const GlImage* image, const RenderRegion& region)
 /* GlShape                                                              */
 /************************************************************************/
 
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
 void GlShape::run(TVG_UNUSED unsigned tid)
 {
     // A newly enabled stroke needs a local path even if the transform and fill are cached.
@@ -201,11 +206,15 @@ bool GlGeometry::tesselateStroke(const RenderShape& rshape)
 }
 
 
+#endif
+
 void GlGeometry::tesselateImage(const RenderSurface* image)
 {
     fill.clear();
     fillWorld = true;
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
     strokeRenderWidth = 0.0f;
+#endif
     fill.vertex.reserve(4 * 2);
     fill.index.reserve(6);
 
@@ -252,6 +261,7 @@ void GlGeometry::draw(GlRenderTask* task, GlStageBuffer* gpuBuffer, RenderUpdate
     task->setDrawRange(indexOffset, buffer->index.count);
 }
 
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
 GlStencilMode GlGeometry::stencilMode(RenderUpdateFlag flag) const
 {
     if (flag & (RenderUpdateFlag::Stroke | RenderUpdateFlag::GradientStroke)) return strokeDirect ? GlStencilMode::None : GlStencilMode::Stroke;
@@ -263,9 +273,18 @@ GlStencilMode GlGeometry::stencilMode(RenderUpdateFlag flag) const
 
     return GlStencilMode::None;
 }
+#endif
 
 RenderRegion GlGeometry::bounds() const
 {
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    auto bbox = fillBBox;
+    if (strokeBBox.valid()) {
+        if (bbox.valid()) bbox.add(strokeBBox);
+        else bbox = strokeBBox;
+    }
+    return bbox;
+#else
     auto bbox = RenderRegion{};
     auto valid = false;
 
@@ -286,4 +305,5 @@ RenderRegion GlGeometry::bounds() const
     }
 
     return bbox;
+#endif
 }

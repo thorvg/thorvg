@@ -29,13 +29,19 @@
 #include "tvgMath.h"
 #include "tvgGpuCommon.h"
 #include "tvgTaskScheduler.h"
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+#include "tvgGlCoverageAtlas.h"
+#include "tvgInlist.h"
+#endif
 
 struct GlStageBuffer;
 struct GlRenderTask;
 struct GlRenderer;
 
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
 constexpr float MIN_GL_STROKE_WIDTH = 1.0f;
 constexpr float MIN_GL_STROKE_ALPHA = 0.25f;
+#endif
 
 constexpr uint32_t GL_MAT3_STD140_SIZE = 12; // mat3 is 3 vec4 columns in std140
 
@@ -61,6 +67,7 @@ static inline void getMatrix3Std140(const Matrix& mat3, float* matOut)
     matOut[3] = 0.0f;     matOut[7] = 0.0f;     matOut[11] = 0.0f;
 }
 
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
 enum class GlStencilMode
 {
     None,
@@ -68,6 +75,7 @@ enum class GlStencilMode
     FillEvenOdd,
     Stroke,
 };
+#endif
 
 struct GlGeometryBuffer
 {
@@ -104,26 +112,34 @@ struct GlGeometry
         return !buffer.index.empty();
     }
 
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
     bool tesselateShape(const RenderShape& rshape, float& multiplier);
     bool tesselateStroke(const RenderShape& rshape);
     bool tesselateThinFill(const RenderPath& path);
+#endif
     void tesselateImage(const RenderSurface* image);
     void draw(GlRenderTask* task, GlStageBuffer* gpuBuffer, RenderUpdateFlag flag) const;
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
     GlStencilMode stencilMode(RenderUpdateFlag flag) const;
+#endif
     RenderRegion bounds() const;
 
     GlGeometryBuffer fill, stroke;
     Matrix matrix;
     RenderRegion viewport;
     RenderRegion fillBBox, strokeBBox;
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
     RenderPath optStrokePath;  // cached for stroke-only updates
     float strokeRenderWidth;
+#endif
     mutable Matrix imatrix;      // inverse matrix
     mutable bool mDirty = true;  // matrix dirty
     FillRule fillRule;
     bool fillWorld : 1;
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
     bool convex : 1;
     bool strokeDirect;
+#endif
 };
 
 struct GlDrawable
@@ -139,14 +155,37 @@ struct GlDrawable
     RenderUpdateFlag flags = RenderUpdateFlag::None;  // a backup flag for deferred update
 };
 
-struct GlShape : GlDrawable, Task
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+struct GlCoverageMap
 {
+    CoverageMap map;
+    CoverageStatus status = CoverageStatus::Empty;
+    GlCoverageRegion region;  // Non-owning atlas location; CPU runs remain available for restaging.
+    GlCoverageFormat format = GlCoverageFormat::Dense;
+    uint32_t runCount = 0;
+};
+#endif
+
+struct GlShape : GlDrawable
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
+              , Task
+#endif
+{
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    void destroy(GlRenderer& renderer) override;
+    INLIST_ITEM(GlShape);
+    GlCoverageMap fillCoverage, strokeCoverage;
+    bool clipStroke = false;
+#else
     void destroy(GlRenderer& renderer) override {}
     void run(unsigned tid) override;
+#endif
 
     const RenderShape* rshape;
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
     float multiplier = 1.0f;
     RenderUpdateFlag geometryFlags;
+#endif
     struct {
         bool fill = false;
         bool stroke = false;
@@ -156,6 +195,10 @@ struct GlShape : GlDrawable, Task
 struct GlImage : GlDrawable
 {
     void destroy(GlRenderer& renderer) override;
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    INLIST_ITEM(GlImage);
+    GlCoverageMap clipCoverage;
+#endif
 
     const RenderSurface* surface;
     GLuint texId = 0;
@@ -166,7 +209,9 @@ struct GlImage : GlDrawable
 struct GlIntersector
 {
     bool intersect(const tvg::Array<tvg::RenderData>& clips, const Point& pt);
+#ifndef THORVG_ANALYTIC_AA_SUPPORT
     bool intersect(const GlShape* shape, const RenderRegion& region);
+#endif
     bool intersect(const GlImage* image, const RenderRegion& region);
 };
 
