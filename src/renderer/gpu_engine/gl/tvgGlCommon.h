@@ -146,6 +146,9 @@ struct GlDrawable
 {
     virtual ~GlDrawable() = default;
     virtual void destroy(GlRenderer& renderer) = 0;
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    virtual void done() {}
+#endif
     bool prepare(RenderUpdateFlag& updateFlags, const Point& viewSize, uint8_t opacity, bool clipper);
 
     GlGeometry geometry;
@@ -166,19 +169,19 @@ struct GlCoverageMap
 };
 #endif
 
-struct GlShape : GlDrawable
-#ifndef THORVG_ANALYTIC_AA_SUPPORT
-              , Task
-#endif
+struct GlShape : GlDrawable, Task
 {
+    void run(unsigned tid) override;
 #ifdef THORVG_ANALYTIC_AA_SUPPORT
+    void done() override { Task::done(); }
     void destroy(GlRenderer& renderer) override;
     INLIST_ITEM(GlShape);
     GlCoverageMap fillCoverage, strokeCoverage;
+    bool updateFill = false;
+    bool updateStroke = false;
     bool clipStroke = false;
 #else
     void destroy(GlRenderer& renderer) override {}
-    void run(unsigned tid) override;
 #endif
 
     const RenderShape* rshape;
