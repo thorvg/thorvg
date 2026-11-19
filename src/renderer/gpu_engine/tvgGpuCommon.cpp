@@ -28,6 +28,40 @@ namespace tvg
 
 static_assert(sizeof(Point) == 2 * sizeof(float), "vertices must be packed x/y floats.");
 
+static bool _smallShape(const RenderShape& shape)
+{
+    auto& path = shape.path;
+    if (shape.strk) {
+        return path.pts.count <= 2 && path.cmds.count <= 3 && !shape.strk->dash.count && !shape.trimpath() && shape.strk->cap != StrokeCap::Round;
+    }
+    if (path.pts.count > 8 || path.cmds.count > 9) return false;
+    for (auto cmd : path.cmds) {
+        if (cmd == PathCommand::CubicTo) return false;
+    }
+    return true;
+}
+
+bool GpuShapeTasks::request(GpuShapeTask* task, RenderUpdateFlag flags)
+{
+    if (!(flags & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Stroke))) return false;
+
+    task->geometryFlags = flags;
+    if (_smallShape(*task->rshape)) {
+        task->updateGeometry();
+    } else {
+        pending.push(task);
+        TaskScheduler::request(task);
+    }
+    return true;
+}
+
+void GpuShapeTasks::done()
+{
+    for (auto task : pending)
+        task->done();
+    pending.clear();
+}
+
 /************************************************************************/
 /* Utility Functions Implementation                                     */
 /************************************************************************/
