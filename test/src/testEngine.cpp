@@ -252,6 +252,28 @@ TEST_CASE("GL Coverage Intersection Regions", "[tvgGlEngine]")
         REQUIRE_FALSE(shape->intersects(44, 46, 15, 5));
         REQUIRE(shape->intersects(44, 46, 18, 3));
 
+        uint32_t pixel = 0xffffffff;
+        auto clipped = Picture::gen();
+        REQUIRE(clipped->load(&pixel, 1, 1, 1, ColorSpace::ARGB8888, true) == Result::Success);
+        REQUIRE(clipped->transform({20, -20, 32, 20, 20, 12, 0, 0, 1}) == Result::Success);
+        auto clip = Shape::gen();
+        REQUIRE(clip->appendCircle(42, 26, 10, 10) == Result::Success);
+        REQUIRE(clipped->clip(clip) == Result::Success);
+        REQUIRE(canvas->add(clipped) == Result::Success);
+        REQUIRE(canvas->update() == Result::Success);
+        REQUIRE(clipped->intersects(42, 25, 1, 1, true));
+        REQUIRE_FALSE(clipped->intersects(49, 22, 1, 1, true));
+        REQUIRE_FALSE(clipped->intersects(22, 32, 1, 1, true));
+
+        auto outside = clipped->duplicate();
+        REQUIRE(outside);
+        auto disjoint = Shape::gen();
+        REQUIRE(disjoint->appendCircle(15, 15, 2, 2) == Result::Success);
+        REQUIRE(outside->clip(disjoint) == Result::Success);
+        REQUIRE(canvas->add(outside) == Result::Success);
+        REQUIRE(canvas->update() == Result::Success);
+        REQUIRE_FALSE(outside->intersects(0, 0, 64, 64, true));
+
         REQUIRE(canvas->sync() == Result::Success);
     }
     REQUIRE(Initializer::term() == Result::Success);
