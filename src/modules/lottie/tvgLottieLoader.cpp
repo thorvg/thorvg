@@ -282,7 +282,10 @@ bool LottieLoader::apply(uint32_t slotcode, bool byDefault)
         }
     }
     curSlot = slotcode;
-    if (applied) build = true;
+    if (applied) {
+        build = true;
+        ++builder.revision;
+    }
     return applied;
 }
 
@@ -299,6 +302,7 @@ bool LottieLoader::del(uint32_t slotcode, bool byDefault)
                 p.target->reset();
             }
             build = true;
+            ++builder.revision;
         }
         this->slots.remove(slot);
         delete(slot);

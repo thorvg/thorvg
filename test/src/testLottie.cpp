@@ -163,6 +163,68 @@ TEST_CASE("Lottie Slot", "[tvgLottie]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
+TEST_CASE("Lottie Slot Layer Transform", "[tvgLottie]")
+{
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        // a box whose layer position is a slot, and a dot parented to that layer
+        const char* json = R"({"v":"5.7.4","fr":30,"ip":0,"op":30,"w":200,"h":200,"assets":[],"layers":[
+            {"ty":4,"ind":1,"ip":0,"op":30,"st":0,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100],"sid":"box_pos"},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]}},
+             "shapes":[{"ty":"rc","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[40,40]},"r":{"a":0,"k":0}},{"ty":"fl","c":{"a":0,"k":[1,0,0,1]},"o":{"a":0,"k":100}}]},
+            {"ty":4,"ind":2,"parent":1,"ip":0,"op":30,"st":0,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[60,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]}},
+             "shapes":[{"ty":"rc","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[20,20]},"r":{"a":0,"k":0}},{"ty":"fl","c":{"a":0,"k":[0,0,1,1]},"o":{"a":0,"k":100}}]}
+        ]})";
+
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        uint32_t buffer[200 * 200] = {};
+        REQUIRE(canvas->target(buffer, 200, 200, 200, ColorSpace::ARGB8888) == Result::Success);
+
+        auto animation = LottieAnimation::gen();
+        REQUIRE(animation->picture()->load(json, strlen(json), "lottie", nullptr, true) == Result::Success);
+        REQUIRE(canvas->add(animation->picture()) == Result::Success);
+
+        auto render = [&]() {
+            REQUIRE(canvas->update() == Result::Success);
+            REQUIRE(canvas->draw(true) == Result::Success);
+            REQUIRE(canvas->sync() == Result::Success);
+        };
+        auto drawn = [&](int x, int y) {
+            return buffer[y * 200 + x] != 0;
+        };
+
+        render();
+        REQUIRE(drawn(100, 100));  // box
+        REQUIRE(drawn(160, 100));  // dot
+        REQUIRE(!drawn(100, 40));
+        REQUIRE(!drawn(160, 40));
+
+        // override the layer position, the frame is not changed
+        auto id = animation->gen(R"({"box_pos":{"p":{"a":0,"k":[100,40]}}})");
+        REQUIRE(id > 0);
+        REQUIRE(animation->apply(id) == Result::Success);
+
+        render();
+        REQUIRE(drawn(100, 40));  // box follows the slot
+        REQUIRE(drawn(160, 40));  // and so does the layer parented to it
+        REQUIRE(!drawn(100, 100));
+        REQUIRE(!drawn(160, 100));
+
+        // back to the default, the frame is still not changed
+        REQUIRE(animation->apply(0) == Result::Success);
+
+        render();
+        REQUIRE(drawn(100, 100));
+        REQUIRE(drawn(160, 100));
+        REQUIRE(!drawn(100, 40));
+        REQUIRE(!drawn(160, 40));
+
+        REQUIRE(animation->del(id) == Result::Success);
+
+        delete (animation);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
 TEST_CASE("Lottie Marker", "[tvgLottie]")
 {
     REQUIRE(Initializer::init() == Result::Success);

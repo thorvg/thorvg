@@ -181,6 +181,7 @@ struct LottieBuilder
     AudioResolver audioResolver;
     LottieTween tween;
     float volume = 1.0f;
+    uint32_t revision = 0;  // increased when a property is overridden, the cached layer transforms are stale then
 
 private:
     void updateAudio(LottieComposition* comp, LottieLayer* layer, float frameNo, bool active);

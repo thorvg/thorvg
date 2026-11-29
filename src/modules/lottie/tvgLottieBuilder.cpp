@@ -183,8 +183,9 @@ void LottieBuilder::updateTransform(LottieLayer* layer, float frameNo)
     if (tween.active) {
         layer->cache.frameNo = -1.0f;  // tweening doesn't cache the result; invalidate it
     } else {
-        if (tvg::equal(layer->cache.frameNo, frameNo)) return;
+        if (tvg::equal(layer->cache.frameNo, frameNo) && layer->cache.revision == revision) return;
         layer->cache.frameNo = frameNo;
+        layer->cache.revision = revision;
     }
 
     auto transform = layer->transform;

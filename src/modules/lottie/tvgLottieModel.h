@@ -1160,6 +1160,7 @@ struct LottieLayer : LottieRootLayer
 
     struct {
         float frameNo = -1.0f;
+        uint32_t revision = 0;  // the builder revision this was computed at
         Matrix matrix;
         uint8_t opacity;
     } cache;
