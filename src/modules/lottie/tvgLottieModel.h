@@ -1159,7 +1159,7 @@ struct LottieLayer : LottieRootLayer
     int16_t ix = -1;            //index of the current layer.
 
     struct {
-        float frameNo = -1.0f;
+        uint32_t revision = 0;
         Matrix matrix;
         uint8_t opacity;
     } cache;

@@ -183,6 +183,9 @@ struct LottieBuilder
     float volume = 1.0f;
 
 private:
+    uint32_t curRev = 0;  // transform cache key for the current evaluation, restored after visiting a nested precomp.
+    uint32_t revCnt = 0;  // advances on every root and precomp evaluation to distinguish different frames of shared layers.
+
     void updateAudio(LottieComposition* comp, LottieLayer* layer, float frameNo, bool active);
     void appendRect(LottieRect* rect, Shape* shape, Point& pos, Point& size, float r, bool clockwise, RenderContext* ctx);
     void appendCircle(LottieEllipse* ellipse, Shape* shape, Point& center, Point& radius, bool clockwise, RenderContext* ctx);
