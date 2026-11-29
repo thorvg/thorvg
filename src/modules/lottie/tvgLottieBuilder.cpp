@@ -180,11 +180,9 @@ void LottieBuilder::updateTransform(LottieLayer* layer, float frameNo)
 {
     if (!layer) return;
 
-    if (tween.active) {
-        layer->cache.frameNo = -1.0f;  // tweening doesn't cache the result; invalidate it
-    } else {
-        if (tvg::equal(layer->cache.frameNo, frameNo)) return;
-        layer->cache.frameNo = frameNo;
+    if (!tween.active) {
+        if (layer->cache.revision == curRev) return;
+        layer->cache.revision = curRev;
     }
 
     auto transform = layer->transform;
@@ -939,10 +937,16 @@ void LottieBuilder::updatePrecomp(LottieComposition* comp, LottieLayer* precomp,
 
     frameNo = precomp->remap(comp, frameNo, exps);
 
+    // Each precomp instance can evaluate shared layers at a different frame.
+    auto restore = curRev;
+    curRev = ++revCnt;
+
     ARRAY_REVERSE_FOREACH(c, precomp->children) {
         auto child = static_cast<LottieLayer*>(*c);
         if (!child->matteSrc) updateLayer(comp, precomp->scene, child, frameNo);
     }
+
+    curRev = restore;
 
     //clip the layer viewport
     auto clipper = precomp->statical.pooling(true);
@@ -1778,6 +1782,8 @@ bool LottieBuilder::update(LottieComposition* comp, float frameNo)
     if (tween.active) comp->clamp(tween.to);
 
     if (exps && comp->expressions) exps->update(comp->timeAtFrame(frameNo));
+
+    curRev = ++revCnt;
 
     //update children layers
     ARRAY_REVERSE_FOREACH(child, comp->root->children) {
