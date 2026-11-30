@@ -494,6 +494,13 @@ A lightweight UI toolkit tech demo powered entirely by ThorVG, featuring scalabl
   <img width="700" height="auto" alt="thorvg-demo-smooth" src="https://github.com/user-attachments/assets/f2fdc242-4c4b-4301-a3bc-3157a51cafc8" />
 </p>
 
+### Thor FX
+Check out [Thor FX](https://github.com/thorvg/thorvg.demo.fx). A collection of real-time visual effects powered entirely by ThorVG. Thor FX uses 2D vector shapes and procedural animation to bring flames, fireworks, lightning, and flowing water to life, with blur and glow adding depth to the scenes.
+
+<p align="center">
+  <img width="700" alt="Thor VFX real-time vector effects demo" src="https://raw.githubusercontent.com/thorvg/thorvg.site/main/readme/example_vfx.gif" />
+</p>
+
 <br />
 
 ## Examples
