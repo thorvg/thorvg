@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023 - 2026 ThorVG project. All rights reserved.
+ * Copyright (c) 2020 - 2026 ThorVG project. All rights reserved.
 
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -20,26 +20,28 @@
  * SOFTWARE.
  */
 
-#ifndef _TVG_LOTTIE_INTERPOLATOR_H_
-#define _TVG_LOTTIE_INTERPOLATOR_H_
+#include "tvgArray.h"
 
-#define SPLINE_TABLE_SIZE 11
-
-struct LottieInterpolator
+namespace tvg
 {
-    char* key;
-    Point outTangent, inTangent;
 
-    float progress(float t);
-    void set(const char* key, Point& inTangent, Point& outTangent);
+void* arrayGrow(void* data, uint32_t count, uint32_t& reserved, size_t size)
+{
+    reserved = count + (count + 2) / 2;
+    return tvg::realloc<void>(data, size * reserved);
+}
 
-private:
-    static constexpr float SAMPLE_STEP_SIZE = 1.0f / float(SPLINE_TABLE_SIZE - 1);
-    float samples[SPLINE_TABLE_SIZE];
+void* arrayCompact(void* data, uint32_t count, uint32_t& reserved, size_t size)
+{
+    if (count == reserved) return data;
+    if (count == 0) {
+        tvg::free(data);
+        data = nullptr;
+    } else {
+        data = tvg::realloc<void>(data, size * count);
+    }
+    reserved = count;
+    return data;
+}
 
-    float getTForX(float aX);
-    float binarySubdivide(float aX, float aA, float aB);
-    float NewtonRaphsonIterate(float aX, float aGuessT);
-};
-
-#endif //_TVG_LOTTIE_INTERPOLATOR_H_
+}

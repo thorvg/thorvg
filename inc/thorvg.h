@@ -1848,9 +1848,26 @@ struct TVG_API Picture : Paint
      * @note If the memory data pointed to by @p data is modified, calling this API will re-upload the updated content to the canvas.
      * @note @c ColorSpace::XBGR8888 and @c ColorSpace::XRGB8888 overwrite fully covered pixels without alpha blending.
      *
+     * @deprecated Use Picture::load(const uint32_t*, uint32_t, uint32_t, uint32_t, ColorSpace, bool)
      * @since 0.9
      */
-    Result load(const uint32_t* data, uint32_t w, uint32_t h, ColorSpace cs, bool copy = false) noexcept;
+    TVG_DEPRECATED Result load(const uint32_t* data, uint32_t w, uint32_t h, ColorSpace cs, bool copy = false) noexcept;
+
+    /**
+     * @brief Loads raw image data from memory.
+     *
+     * @param[in] data A pointer to the raw image data.
+     * @param[in] stride The number of pixels between the starts of consecutive rows, including padding. Must be at least @p w.
+     * @param[in] w The width of the image in pixels.
+     * @param[in] h The height of the image in pixels.
+     * @param[in] cs Specifies how the 32-bit color values should be interpreted.
+     * @param[in] userOwned If @c false, ownership of @p data is transferred to ThorVG, which releases the memory when it is no longer needed.
+     *                      If @c true, the caller retains ownership and must keep the memory valid while ThorVG uses it. The default is @c false.
+     *
+     * @warning Transferred memory must be allocated with malloc() or a compatible allocator.
+     * @since 1.2
+     */
+    Result load(const uint32_t* data, uint32_t stride, uint32_t w, uint32_t h, ColorSpace cs, bool userOwned = false) noexcept;
 
     /**
      * @brief Sets the asset resolver callback for external images and fonts.
@@ -2343,13 +2360,26 @@ struct TVG_API Text : Paint
      *                  following the processed UTF-8 character.
      *
      * @return Result::InsufficientCondition if no font or size has been set yet.
-     * @return Result::InvalidArguments if the given character is invalid or not supported.
+     * @return Result::InvalidArguments if the character or its glyph data is invalid.
      *
      * @see GlyphMetrics
      * @note Currently, ThorVG only supports horizontal text layout.
      * @note Experimental API
      */
     Result metrics(const char* ch, GlyphMetrics& metrics, const char** next = nullptr) const noexcept;
+
+    /**
+     * @brief Retrieves the number of glyphs in the laid-out text.
+     *
+     * @return The number of output glyphs, or zero if text layout is unavailable.
+     *
+     * @note Each displayed Unicode codepoint counts as one glyph, including spaces and missing glyphs.
+     *       Line breaks and characters omitted by ellipsis are excluded.
+     *       Dots added for ellipsis are included.
+     * @see Text::text()
+     * @note Experimental API
+     */
+    uint32_t length() const noexcept;
 
     /**
      * @brief Loads a scalable font data (ttf/otf) from a file.

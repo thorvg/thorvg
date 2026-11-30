@@ -4,10 +4,12 @@ source_file = [
    'tvgColor.h',
    'tvgCompressor.h',
    'tvgInlist.h',
+   'tvgInterpolator.h',
    'tvgLock.h',
    'tvgMap.h',
    'tvgMath.h',
    'tvgStr.h',
+   'tvgArray.cpp',
    'tvgCompressor.cpp',
    'tvgMath.cpp',
    'tvgStr.cpp'

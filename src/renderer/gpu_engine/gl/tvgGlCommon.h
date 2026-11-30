@@ -37,7 +37,6 @@ constexpr float MIN_GL_STROKE_WIDTH = 1.0f;
 constexpr float MIN_GL_STROKE_ALPHA = 0.25f;
 
 constexpr uint32_t GL_MAT3_STD140_SIZE = 12; // mat3 is 3 vec4 columns in std140
-constexpr uint32_t GL_MAT3_STD140_BYTES = GL_MAT3_STD140_SIZE * sizeof(float);
 
 // Texture allocation and parameter setup must choose a unit explicitly instead
 // of inheriting the last draw-time sampler unit. This unit is not reserved:
@@ -71,7 +70,7 @@ enum class GlStencilMode
 
 struct GlGeometryBuffer
 {
-    Array<float> vertex;
+    Array<Point> vertex;
     Array<uint32_t> index;
 
     void clear()
@@ -104,7 +103,6 @@ struct GlGeometry
         return !buffer.index.empty();
     }
 
-    void prepare(const RenderShape& rshape);
     bool tesselateShape(const RenderShape& rshape, float& multiplier);
     bool tesselateStroke(const RenderShape& rshape);
     bool tesselateThinFill(const RenderPath& path);
@@ -117,15 +115,12 @@ struct GlGeometry
     Matrix matrix;
     RenderRegion viewport;
     RenderRegion fillBBox, strokeBBox;
-    RenderPath optPath;        // optimal transformed path
-    RenderPath optStrokePath;  // matching local path using transformed-space tolerance
+    RenderPath optStrokePath;  // cached for stroke-only updates
     float strokeRenderWidth;
     mutable Matrix imatrix;      // inverse matrix
     mutable bool mDirty = true;  // matrix dirty
     FillRule fillRule;
     bool fillWorld : 1;
-    bool optPathThin : 1;
-    bool optPathSkipFill : 1;
     bool convex : 1;
     bool strokeDirect;
 };
@@ -178,19 +173,21 @@ struct GlIntersector
 struct GlLinearGradientBlock
 {
     alignas(16) float nStops[4] = {};
-    alignas(16) float startPos[2] = {};
-    alignas(8) float stopPos[2] = {};
-    alignas(8) float stopPoints[MAX_GRADIENT_STOPS] = {};
+    alignas(16) float startPos[2];
+    alignas(8) float endPos[2];
+    alignas(16) float stopPoints[MAX_GRADIENT_STOPS] = {};
     alignas(16) float stopColors[4 * MAX_GRADIENT_STOPS] = {};
+    alignas(16) float invTransform[GL_MAT3_STD140_SIZE];
 };
 
 struct GlRadialGradientBlock
 {
     alignas(16) float nStops[4] = {};
-    alignas(16) float centerPos[4] = {};
-    alignas(16) float radius[2] = {};
+    alignas(16) float centerPos[4];
+    alignas(16) float radius[2];
     alignas(16) float stopPoints[MAX_GRADIENT_STOPS] = {};
     alignas(16) float stopColors[4 * MAX_GRADIENT_STOPS] = {};
+    alignas(16) float invTransform[GL_MAT3_STD140_SIZE];
 };
 
 struct GlConicGradientBlock
@@ -198,7 +195,10 @@ struct GlConicGradientBlock
     alignas(16) float nStops[4] = {};
     alignas(16) float stopPoints[MAX_GRADIENT_STOPS] = {};
     alignas(16) float stopColors[4 * MAX_GRADIENT_STOPS] = {};
+    alignas(16) float invTransform[GL_MAT3_STD140_SIZE];
 };
+
+using GlImageOpacityBlock = int32_t[4];
 
 struct GlCompositor : RenderCompositor
 {

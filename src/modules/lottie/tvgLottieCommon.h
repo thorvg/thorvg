@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024 the ThorVG project. All rights reserved.
+ * Copyright (c) 2024 - 2026 the ThorVG project. All rights reserved.
 
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -24,10 +24,18 @@
 #define _TVG_LOTTIE_COMMON_
 
 #include "tvgRender.h"
+#include "tvgInterpolator.h"
 #include "tvgStr.h"
 
 namespace tvg
 {
+
+struct LottieInterpolator : BezierInterpolator
+{
+    static HoldInterpolator holdInterpolator;
+    Point out, in;
+    LottieInterpolator(const Point& out, const Point& in) : BezierInterpolator(out, in), out(out), in(in) {}
+};
 
 struct PathSet
 {
@@ -59,11 +67,6 @@ struct PathSet
             memcpy(cmds, rhs.cmds, sizeof(PathCommand) * cmdsCnt);
         } else cmds = nullptr;
     }
-};
-
-struct RGB32
-{
-    int32_t r, g, b;
 };
 
 struct ColorStop

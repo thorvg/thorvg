@@ -26,6 +26,7 @@
 #include "tvgCommon.h"
 #include "tvgMath.h"
 #include "tvgWgTessellator.h"
+#include "tvgGpuTessellator.h"
 #include "tvgWgTextureMgr.h"
 #include "tvgWgShaderTypes.h"
 #include "tvgWgRenderData.h"
@@ -142,46 +143,28 @@ void WgShape::update(const RenderShape& rshape, const Matrix& transform, RenderU
     // optimize path
     auto& optPath = RenderPath::scratch();
     RenderPath optStrokePath;
-    bool optPathThin = false;
-    bool optPathSkipFill = false;
+    auto optimized = gpuOptimize(rshape, transform, optPath, optStrokePath);
     auto strokeWidth = rshape.strokeWidth();
-    auto localOut = (std::isfinite(strokeWidth) && !tvg::zero(strokeWidth)) ? &optStrokePath : nullptr;
-    if (rshape.trimpath()) {
-        auto& trimmed = RenderPath::scratch();
-        if (rshape.stroke->trim.trim(rshape.path, trimmed)) {
-            GpuOptimizeResult result{&optPath, localOut};
-            gpuOptimize(trimmed, result, transform);
-            optPathThin = result.thin;
-            optPathSkipFill = result.skipFill;
-        }
-        else optPath.clear();
-    } else {
-        GpuOptimizeResult result{&optPath, localOut};
-        gpuOptimize(rshape.path, result, transform);
-        optPathThin = result.thin;
-        optPathSkipFill = result.skipFill;
-    }
 
     auto updatePath = flag & (RenderUpdateFlag::Transform | RenderUpdateFlag::Path);
 
     // update fill shapes
     if (updatePath || (flag & (RenderUpdateFlag::Color | RenderUpdateFlag::Gradient))) {
-        if (optPathSkipFill) {
+        if (optimized == GpuOptimizeResult::SkipFill) {
             // Too-thin fills are suppressed instead of going through thin fallback.
             shape.mesh.clear();
         } else {
             BBox bbox;
             // Drawable thin fills are tessellated as a minimal-width stroke.
-            if (optPathThin && tvg::zero(rshape.strokeWidth())) {
+            if (optimized == GpuOptimizeResult::Thin && tvg::zero(strokeWidth)) {
                 WgStroker stroker(&shape.mesh, MIN_WG_STROKE_WIDTH, StrokeCap::Butt, StrokeJoin::Bevel);
                 stroker.run(optPath, true);
                 bbox = stroker.getBBox();
                 shape.setting.opacityMultiplier = MIN_WG_STROKE_ALPHA;
             } else {
-                WgBWTessellator bwTess{&shape.mesh};
-                bwTess.tessellate(optPath);
-                convex = bwTess.convex;
-                bbox = bwTess.getBBox();
+                auto result = gpuTessellateFill(optPath, shape.mesh.vbuffer, shape.mesh.ibuffer);
+                convex = result.convex;
+                bbox = result.bbox;
             }
             if (shape.mesh.ibuffer.empty()) {
                 shape.mesh.clear();
@@ -369,9 +352,9 @@ void WgRenderEffectPool::free(WgContext& context, WgRenderEffect* rdata)
 
 void WgRenderEffectPool::release(WgContext& context)
 {
-    ARRAY_FOREACH(p, mList) {
-        (*p)->release(context);
-        delete(*p);
+    for (auto& p : mList) {
+        p->release(context);
+        delete (p);
     }
     mPool.clear();
     mList.clear();
@@ -392,8 +375,8 @@ void WgStageBufferUniformBase::flush(WgContext& context, WGPUBuffer& buffer, con
 
 void WgStageBufferUniformBase::releaseBindGroups(WgContext& context)
 {
-    ARRAY_FOREACH(p, bbuffer)
-       context.layouts.releaseBindGroup(*p);
+    for (auto& p : bbuffer)
+        context.layouts.releaseBindGroup(p);
     bbuffer.clear();
 }
 
@@ -449,9 +432,9 @@ void WgStageBufferGeometry::appendSolidBatch(const Array<WgShape*>& renderShapes
         colors.vbuffer.grow(std::max(range.vertexCount, colors.vbuffer.reserved));
     range.colorOffset = colors.vbuffer.count * sizeof(RenderColor);
 
-    ARRAY_FOREACH(shape, renderShapes) {
-        const auto& mesh = (*shape)->shape.mesh;
-        colors.appendRepeated((*shape)->shape.solid.packedColor(), mesh.vbuffer.count);
+    for (auto& shape : renderShapes) {
+        const auto& mesh = shape->shape.mesh;
+        colors.appendRepeated(shape->shape.solid.packedColor(), mesh.vbuffer.count);
     }
 }
 
@@ -461,8 +444,8 @@ void WgStageBufferGeometry::appendBatch(const Array<WgShape*>& renderShapes, WgG
 
     uint32_t vertexCount = 0;
     uint32_t indexCount = 0;
-    ARRAY_FOREACH(p, renderShapes) {
-        const auto& mesh = cover ? (*p)->bboxMesh : (*p)->shape.mesh;
+    for (auto& p : renderShapes) {
+        const auto& mesh = cover ? p->bboxMesh : p->shape.mesh;
         vertexCount += mesh.vbuffer.count;
         indexCount += mesh.ibuffer.count;
     }
@@ -483,8 +466,8 @@ void WgStageBufferGeometry::appendBatch(const Array<WgShape*>& renderShapes, WgG
     uint32_t baseVertex = 0;
     auto vertexDst = vbuffer.data + vbuffer.count;
     auto indexDst = ibuffer.data + ibuffer.count;
-    ARRAY_FOREACH(p, renderShapes) {
-        const auto& mesh = cover ? (*p)->bboxMesh : (*p)->shape.mesh;
+    for (auto& p : renderShapes) {
+        const auto& mesh = cover ? p->bboxMesh : p->shape.mesh;
         const uint32_t meshVertexBytes = mesh.vbuffer.count * sizeof(Point);
         memcpy(vertexDst, mesh.vbuffer.data, meshVertexBytes);
         vertexDst += meshVertexBytes;
@@ -513,8 +496,8 @@ void WgStageBufferGeometry::appendImageBatch(const Array<WgImage*>& renderImages
 
     uint32_t vertexCount = 0;
     uint32_t indexCount = 0;
-    ARRAY_FOREACH(p, renderImages) {
-        const auto& mesh = (*p)->mesh;
+    for (auto& p : renderImages) {
+        const auto& mesh = p->mesh;
         assert(mesh.vbuffer.count == mesh.tbuffer.count);
         vertexCount += mesh.vbuffer.count;
         indexCount += mesh.ibuffer.count;
@@ -538,8 +521,8 @@ void WgStageBufferGeometry::appendImageBatch(const Array<WgImage*>& renderImages
     auto vertexDst = vbuffer.data + range.vertexOffset;
     auto texCoordDst = vbuffer.data + range.texCoordOffset;
     auto indexDst = ibuffer.data + range.indexOffset;
-    ARRAY_FOREACH(p, renderImages) {
-        const auto& mesh = (*p)->mesh;
+    for (auto& p : renderImages) {
+        const auto& mesh = p->mesh;
         const uint32_t meshVertexBytes = mesh.vbuffer.count * sizeof(Point);
         memcpy(vertexDst, mesh.vbuffer.data, meshVertexBytes);
         memcpy(texCoordDst, mesh.tbuffer.data, meshVertexBytes);

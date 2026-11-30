@@ -21,7 +21,6 @@
  */
 
 #include <cassert>
-#include <algorithm>
 #include "tvgWgCompositor.h"
 
 static WGPURenderPipeline _gradientPipeline(const WgPipelines& pipelines, WgRenderSettingsType type, bool convex)
@@ -122,20 +121,22 @@ void WgCompositor::releasePools(WgContext& context)
     context.releaseBuffer(bufferOpacities);
 }
 
+void WgCompositor::resize(WgContext& context, uint32_t width, uint32_t height)
+{
+    if (this->width == width && this->height == height) return;
 
-void WgCompositor::resize(WgContext& context, uint32_t width, uint32_t height) {
-    // release existig handles
-    if (this->width != width || this->height != height) {
-        context.layouts.releaseBindGroup(bindGroupStorageTemp);
-        // release intermediate render target
-        targetTemp1.release(context);
-        targetTemp0.release(context);
-        ARRAY_FOREACH(attachment, depthStencilAttachments) {
-            context.releaseTextureView(attachment->view);
-            context.releaseTexture(attachment->texture);
-        }
-        depthStencilAttachments.clear();
+    for (auto& target : backdropTargets) {
+        target.release(context);
     }
+    backdropTargets.clear();
+
+    targetTemp1.release(context);
+    targetTemp0.release(context);
+    for (auto& attachment : depthStencilAttachments) {
+        context.releaseTextureView(attachment.view);
+        context.releaseTexture(attachment.texture);
+    }
+    depthStencilAttachments.clear();
 
     this->width = width;
     this->height = height;
@@ -147,7 +148,6 @@ void WgCompositor::resize(WgContext& context, uint32_t width, uint32_t height) {
         // initialize intermediate render targets
         targetTemp0.initialize(context, width, height, false);
         targetTemp1.initialize(context, width, height, false);
-        bindGroupStorageTemp = context.layouts.createBindGroupStrorage2RO(targetTemp0.texView, targetTemp1.texView);
     }
 }
 
@@ -162,8 +162,8 @@ void WgCompositor::setScissorRegion(const RenderRegion& region)
 
 WGPUTextureView WgCompositor::getDepthStencilView(WgContext& context, uint32_t width, uint32_t height, uint32_t sampleCount)
 {
-    ARRAY_FOREACH(attachment, depthStencilAttachments) {
-        if (attachment->width == width && attachment->height == height && attachment->sampleCount == sampleCount) return attachment->view;
+    for (auto& attachment : depthStencilAttachments) {
+        if (attachment.width == width && attachment.height == height && attachment.sampleCount == sampleCount) return attachment.view;
     }
     auto texture = context.createTexAttachement(width, height, WGPUTextureFormat_Depth24PlusStencil8, sampleCount);
     auto view = context.createTextureView(texture);
@@ -172,33 +172,65 @@ WGPUTextureView WgCompositor::getDepthStencilView(WgContext& context, uint32_t w
     return view;
 }
 
-bool WgCompositor::copyBackdrop(WgContext& context, BlendMethod method)
+WgResolveTarget& WgCompositor::getBackdropTarget(WgContext& context, uint32_t width, uint32_t height)
+{
+    if (targetTemp0.width == width && targetTemp0.height == height) return targetTemp0;
+    for (auto& target : backdropTargets) {
+        if (target.width == width && target.height == height) return target;
+    }
+
+    backdropTargets.push(WgResolveTarget{});
+    auto& target = backdropTargets.last();
+    target.initialize(context, width, height);
+    return target;
+}
+
+WGPUBindGroup WgCompositor::prepareBackdrop(WgContext& context, BlendMethod method)
 {
     switch (method) {
         case BlendMethod::Screen:
         case BlendMethod::Exclusion:
-        case BlendMethod::Add: return false;
+        case BlendMethod::Add: return nullptr;
         default: break;
     }
     endRenderPass();
-    auto src = currentTargetState->target;
-    const WGPUTexelCopyTextureInfo texSrc{.texture = src->texture};
-    const WGPUTexelCopyTextureInfo texDst{.texture = targetTemp0.texture};
-    const WGPUExtent3D copySize{.width = src->width, .height = src->height, .depthOrArrayLayers = 1};
-    wgpuCommandEncoderCopyTextureToTexture(commandEncoder, &texSrc, &texDst, &copySize);
-    beginRenderPassMS(context, commandEncoder, *currentTargetState, false);
-    return true;
+    WgResolveTarget& resolved = *currentTargetState->target;
+    auto& backdrop = getBackdropTarget(context, resolved.width, resolved.height);
+    std::swap(resolved, backdrop);
+    beginRenderPassMS(context, *currentTargetState, false);
+    return backdrop.bgTexture;
 }
 
-void WgCompositor::beginRenderPassMS(WgContext& context, WGPUCommandEncoder commandEncoder, const WgRenderTargetState& targetState, bool clearBuffer)
+void WgCompositor::beginCommands(WgContext& context)
+{
+    commandEncoder = context.createCommandEncoder();
+    renderPassCount = 0;
+}
+
+void WgCompositor::submitCommands(WgContext& context)
+{
+    context.submitCommandEncoder(commandEncoder);
+    context.releaseCommandEncoder(commandEncoder);
+}
+
+void WgCompositor::beginPass(WgContext& context, const WGPURenderPassDescriptor& desc)
+{
+    // Leave room in Metal's command buffer queue for copies between passes.
+    constexpr uint32_t maxPasses = 512;
+    if (renderPassCount == maxPasses) {
+        submitCommands(context);
+        beginCommands(context);
+    }
+    ++renderPassCount;
+    renderPassEncoder = wgpuCommandEncoderBeginRenderPass(commandEncoder, &desc);
+}
+
+void WgCompositor::beginRenderPassMS(WgContext& context, const WgRenderTargetState& targetState, bool clearBuffer)
 {
     auto target = targetState.target;
     if (renderPassEncoder && currentTargetState == &targetState && !clearBuffer) return;
-    // we must to end render pass first
     endRenderPass();
     currentTargetState = &targetState;
-    // start new render pass
-    this->commandEncoder = commandEncoder;
     const WGPURenderPassDepthStencilAttachment depthStencilAttachment{
         .view = getDepthStencilView(context, target->width, target->height, 4),
         .depthLoadOp = WGPULoadOp_Clear,
@@ -215,12 +247,12 @@ void WgCompositor::beginRenderPassMS(WgContext& context, WGPUCommandEncoder comm
         .storeOp = WGPUStoreOp_Store,
         .clearValue = {0.0, 0.0, 0.0, 0.0}};
     WGPURenderPassDescriptor renderPassDesc{ .colorAttachmentCount = 1, .colorAttachments = &colorAttachment, .depthStencilAttachment = &depthStencilAttachment };
-    renderPassEncoder = wgpuCommandEncoderBeginRenderPass(commandEncoder, &renderPassDesc);
+    beginPass(context, renderPassDesc);
     assert(renderPassEncoder);
     wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 0, stageBufferGeometry.vbuffer_gpu, targetState.transformOffset, 4 * sizeof(float));
 }
 
-void WgCompositor::beginRenderPass(WgContext& context, WGPUCommandEncoder encoder, WgRenderTarget* target, bool clearBuffer)
+void WgCompositor::beginRenderPass(WgContext& context, WgRenderTarget* target, bool clearBuffer)
 {
     assert(!renderPassEncoder);
     currentTargetState = nullptr;
@@ -237,7 +269,7 @@ void WgCompositor::beginRenderPass(WgContext& context, WGPUCommandEncoder encode
         .storeOp = WGPUStoreOp_Store,
     };
     const WGPURenderPassDescriptor renderPassDesc{ .colorAttachmentCount = 1, .colorAttachments = &colorAttachment, .depthStencilAttachment = &depthStencilAttachment };
-    renderPassEncoder = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+    beginPass(context, renderPassDesc);
     // Native backends require even the unused vertex slot to be bound.
     wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 0, stageBufferGeometry.vbuffer_gpu, 0, 4 * sizeof(float));
 }
@@ -311,7 +343,7 @@ void WgCompositor::requestScene(WgRenderTargetState& targetState, WgMesh& mesh, 
 void WgCompositor::copyEffectTexture(WgContext& context, WgRenderTarget* dst, const WgRenderTargetState& src, bool clear)
 {
     if (clear) {
-        beginRenderPass(context, commandEncoder, dst, true);
+        beginRenderPass(context, dst, true);
         endRenderPass();
     }
     const WGPUTexelCopyTextureInfo texSrc{.texture = src.target->texture};
@@ -343,8 +375,8 @@ void WgCompositor::requestShape(WgShape* shape)
         if (strokeSettings.fillType == WgRenderSettingsType::Solid) strokeSolid.colorIdx = stageBufferSolidColor.append(strokeSolid.packedColor());
         else strokeSettings.bindGroupIdx = stageBufferPaint.append(strokeSettings.settings);
     }
-    ARRAY_FOREACH(p, shape->clips) {
-        requestShape((WgShape*)(*p));
+    for (auto& p : shape->clips) {
+        requestShape((WgShape*)(p));
     }
 }
 
@@ -352,8 +384,8 @@ void WgCompositor::requestImage(WgImage* image)
 {
     stageBufferGeometry.append(image);
     image->setting.bindGroupIdx = stageBufferPaint.append(image->setting.settings);
-    ARRAY_FOREACH(p, image->clips) {
-        requestShape((WgShape*)(*p));
+    for (auto& p : image->clips) {
+        requestShape((WgShape*)(p));
     }
 }
 
@@ -381,8 +413,7 @@ void WgCompositor::requestStencilBatch(const Array<WgShape*>& renderShapes, WgSt
     uint32_t pendingColorCount = 0;
     auto colorsStarted = false;
 
-    ARRAY_FOREACH(p, renderShapes) {
-        auto rdata = *p;
+    for (auto rdata : renderShapes) {
         auto& settings = rdata->shape.setting;
         const auto count = rdata->bboxMesh.vbuffer.count;
 
@@ -653,7 +684,7 @@ void WgCompositor::blendShape(WgContext& context, WgShape* rdata, BlendMethod bl
 {
     if (!rdata->shape.setting.valid || rdata->shape.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
     WgRenderSettings& settings = rdata->shape.setting;
-    auto copied = copyBackdrop(context, blendMethod);
+    auto backdrop = prepareBackdrop(context, blendMethod);
     // render shape with blend settings
     setScissorRegion(rdata->viewport);
     // setup stencil rules
@@ -667,13 +698,13 @@ void WgCompositor::blendShape(WgContext& context, WgShape* rdata, BlendMethod bl
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
     if (settings.fillType == WgRenderSettingsType::Solid) {
-        if (copied) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, targetTemp0.bgTexture, 0, nullptr);
+        if (backdrop) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, backdrop, 0, nullptr);
         wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.solidBlend(context, blendMethod));
         drawMeshSolid(context, &rdata->bboxMesh, rdata->shape.solid.colorIdx);
     } else {
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, stageBufferPaint[settings.bindGroupIdx], 0, nullptr);
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 2, settings.gradientData.bindGroup, 0, nullptr);
-        if (copied) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 3, targetTemp0.bgTexture, 0, nullptr);
+        if (backdrop) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 3, backdrop, 0, nullptr);
         wgpuRenderPassEncoderSetPipeline(renderPassEncoder, _gradientBlendPipeline(pipelines, context, settings.fillType, blendMethod));
         drawMesh(context, &rdata->bboxMesh);
     }
@@ -762,19 +793,19 @@ void WgCompositor::blendStrokes(WgContext& context, WgShape* rdata, BlendMethod 
     if (!rdata->stroke.setting.valid || rdata->stroke.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
     WgRenderSettings& settings = rdata->stroke.setting;
     auto strokeView = stageBufferViewMat[rdata->strokeViewMatIdx];
-    auto copied = copyBackdrop(context, blendMethod);
+    auto backdrop = prepareBackdrop(context, blendMethod);
     setScissorRegion(rdata->viewport);
     stencilStrokes(context, rdata);
     // setup fill rules
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, strokeView, 0, nullptr);
     if (settings.fillType == WgRenderSettingsType::Solid) {
-        if (copied) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, targetTemp0.bgTexture, 0, nullptr);
+        if (backdrop) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, backdrop, 0, nullptr);
         wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.solidBlend(context, blendMethod));
         drawMeshSolid(context, &rdata->stroke.bboxMesh, rdata->stroke.solid.colorIdx);
     } else {
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, stageBufferPaint[settings.bindGroupIdx], 0, nullptr);
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 2, settings.gradientData.bindGroup, 0, nullptr);
-        if (copied) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 3, targetTemp0.bgTexture, 0, nullptr);
+        if (backdrop) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 3, backdrop, 0, nullptr);
         wgpuRenderPassEncoderSetPipeline(renderPassEncoder, _gradientBlendPipeline(pipelines, context, settings.fillType, blendMethod));
         drawMesh(context, &rdata->stroke.bboxMesh);
     }
@@ -798,7 +829,7 @@ void WgCompositor::blendImage(WgContext& context, WgImage* rdata, BlendMethod bl
 {
     if (rdata->viewport.invalid() || !rdata->bindGroup) return;
     WgRenderSettings& settings = rdata->setting;
-    auto copied = copyBackdrop(context, blendMethod);
+    auto backdrop = prepareBackdrop(context, blendMethod);
     setScissorRegion(rdata->viewport);
     // setup stencil rules
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 255);
@@ -810,7 +841,7 @@ void WgCompositor::blendImage(WgContext& context, WgImage* rdata, BlendMethod bl
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, stageBufferPaint[settings.bindGroupIdx], 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 2, rdata->bindGroup, 0, nullptr);
-    if (copied) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 3, targetTemp0.bgTexture, 0, nullptr);
+    if (backdrop) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 3, backdrop, 0, nullptr);
     wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.imageBlend(context, blendMethod));
     drawMeshImage(context, &rdata->mesh);
 };
@@ -852,13 +883,13 @@ void WgCompositor::drawScene(WgContext& context, WgRenderTarget* scene, WgCompos
 
 void WgCompositor::blendScene(WgContext& context, WgRenderTarget* scene, WgCompose* compose, WgMesh& mesh)
 {
-    auto copied = copyBackdrop(context, compose->blend);
+    auto backdrop = prepareBackdrop(context, compose->blend);
     // blend scene
     setScissorRegion(compose->aabb);
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, scene->bgTexture, 0, nullptr);
-    if (copied) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, targetTemp0.bgTexture, 0, nullptr);
-    wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, copied ? 2 : 1, bindGroupOpacities[compose->opacity], 0, nullptr);
+    if (backdrop) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, backdrop, 0, nullptr);
+    wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, backdrop ? 2 : 1, bindGroupOpacities[compose->opacity], 0, nullptr);
     wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.sceneBlend(context, compose->blend));
     drawMeshImage(context, &mesh);
 }
@@ -930,8 +961,8 @@ void WgCompositor::clearClipPath(WgContext& context, WgPaint* paint)
 {
     wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, 0, 0, currentTargetState->bounds.w(), currentTargetState->bounds.h());
     // get render data
-    ARRAY_FOREACH(p, paint->clips) {
-        WgShape* rdata = (WgShape*)(*p);
+    for (auto& p : paint->clips) {
+        WgShape* rdata = (WgShape*)(p);
         // set transformations
         wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
@@ -953,7 +984,7 @@ bool WgCompositor::motionBlur(WgContext& context, const WgRenderTargetState& tar
     wgpuQueueWriteBuffer(context.queue, effect->bufferParams, 4 * sizeof(float), region, sizeof(region));
 
     copyEffectTexture(context, &targetTemp0, targetState);
-    beginRenderPass(context, commandEncoder, dst);
+    beginRenderPass(context, dst);
     {
         wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, 0, 0, aabb.w(), aabb.h());
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp0.getBindGroupTextureLinear(context), 0, nullptr);
@@ -974,7 +1005,7 @@ bool WgCompositor::gaussianBlur(WgContext& context, const WgRenderTargetState& t
 
     copyEffectTexture(context, &targetTemp0, targetState, true);
     if (blur->direction == 0) {  // both
-        beginRenderPass(context, commandEncoder, &targetTemp1, true);
+        beginRenderPass(context, &targetTemp1, true);
         {
             wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, aabb.x(), aabb.y(), aabb.w(), aabb.h());
             wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp0.bgTexture, 0, nullptr);
@@ -983,7 +1014,7 @@ bool WgCompositor::gaussianBlur(WgContext& context, const WgRenderTargetState& t
             drawMeshImage(context, &meshDataBlit);
         }
         endRenderPass();
-        beginRenderPass(context, commandEncoder, dst);
+        beginRenderPass(context, dst);
         {
             wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, 0, 0, aabb.w(), aabb.h());
             wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp1.bgTexture, 0, nullptr);
@@ -993,7 +1024,7 @@ bool WgCompositor::gaussianBlur(WgContext& context, const WgRenderTargetState& t
         }
         endRenderPass();
     } else if (blur->direction == 1) {  // horizontal
-        beginRenderPass(context, commandEncoder, dst);
+        beginRenderPass(context, dst);
         {
             wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, 0, 0, aabb.w(), aabb.h());
             wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp0.bgTexture, 0, nullptr);
@@ -1003,7 +1034,7 @@ bool WgCompositor::gaussianBlur(WgContext& context, const WgRenderTargetState& t
         }
         endRenderPass();
     } else if (blur->direction == 2) {  // vertical
-        beginRenderPass(context, commandEncoder, dst);
+        beginRenderPass(context, dst);
         {
             wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, 0, 0, aabb.w(), aabb.h());
             wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp0.bgTexture, 0, nullptr);
@@ -1026,7 +1057,7 @@ bool WgCompositor::dropShadow(WgContext& context, const WgRenderTargetState& tar
     copyEffectTexture(context, &targetTemp1, targetState, true);
     if (!tvg::zero(shadow->sigma)) {
         // horizontal
-        beginRenderPass(context, commandEncoder, &targetTemp0, true);
+        beginRenderPass(context, &targetTemp0, true);
         {
             wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, aabb.x(), aabb.y(), aabb.w(), aabb.h());
             wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp1.bgTexture, 0, nullptr);
@@ -1036,7 +1067,7 @@ bool WgCompositor::dropShadow(WgContext& context, const WgRenderTargetState& tar
         }
         endRenderPass();
         // vertical
-        beginRenderPass(context, commandEncoder, &targetTemp1);
+        beginRenderPass(context, &targetTemp1);
         {
             wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, aabb.x(), aabb.y(), aabb.w(), aabb.h());
             wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp0.bgTexture, 0, nullptr);
@@ -1048,7 +1079,7 @@ bool WgCompositor::dropShadow(WgContext& context, const WgRenderTargetState& tar
     }
     // drop shadow
     copyEffectTexture(context, &targetTemp0, targetState);
-    beginRenderPass(context, commandEncoder, dst);
+    beginRenderPass(context, dst);
     {
         wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, 0, 0, aabb.w(), aabb.h());
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp0.bgTexture, 0, nullptr);
@@ -1068,7 +1099,7 @@ bool WgCompositor::fillEffect(WgContext& context, const WgRenderTargetState& tar
     auto dst = targetState.target;
 
     copyEffectTexture(context, &targetTemp0, targetState);
-    beginRenderPass(context, commandEncoder, dst);
+    beginRenderPass(context, dst);
     {
         wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, 0, 0, aabb.w(), aabb.h());
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp0.bgTexture, 0, nullptr);
@@ -1088,7 +1119,7 @@ bool WgCompositor::tintEffect(WgContext& context, const WgRenderTargetState& tar
     auto dst = targetState.target;
 
     copyEffectTexture(context, &targetTemp0, targetState);
-    beginRenderPass(context, commandEncoder, dst);
+    beginRenderPass(context, dst);
     {
         wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, 0, 0, aabb.w(), aabb.h());
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp0.bgTexture, 0, nullptr);
@@ -1108,7 +1139,7 @@ bool WgCompositor::tritoneEffect(WgContext& context, const WgRenderTargetState& 
     auto dst = targetState.target;
 
     copyEffectTexture(context, &targetTemp0, targetState);
-    beginRenderPass(context, commandEncoder, dst);
+    beginRenderPass(context, dst);
     {
         wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, 0, 0, aabb.w(), aabb.h());
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, targetTemp0.bgTexture, 0, nullptr);

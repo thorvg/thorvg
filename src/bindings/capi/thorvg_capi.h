@@ -2138,6 +2138,25 @@ TVG_API Tvg_Result tvg_picture_load(Tvg_Paint picture, const char* path);
 TVG_API Tvg_Result tvg_picture_load_raw(Tvg_Paint picture, const uint32_t *data, uint32_t w, uint32_t h, Tvg_Colorspace cs, bool copy);
 
 /**
+ * @brief Loads raw image data from memory.
+ *
+ * @param[in] picture The picture object.
+ * @param[in] data A pointer to the raw image data.
+ * @param[in] stride The number of pixels between the starts of consecutive rows, including padding. Must be at least @p w.
+ * @param[in] w The width of the image in pixels.
+ * @param[in] h The height of the image in pixels.
+ * @param[in] cs Specifies how the 32-bit color values should be interpreted.
+ * @param[in] user_owned If @c false, ownership of @p data is transferred to ThorVG, which releases the memory when it is no longer needed.
+ *                       If @c true, the caller retains ownership and must keep the memory valid while ThorVG uses it.
+ *
+ * @retval TVG_RESULT_INVALID_ARGUMENT data pointer is null, width or height is zero, stride is less than width, or colorspace is unknown.
+ *
+ * @warning Transferred memory must be allocated with malloc() or a compatible allocator.
+ * @since 1.2
+ */
+TVG_API Tvg_Result tvg_picture_load_pixels(Tvg_Paint picture, const uint32_t* data, uint32_t stride, uint32_t w, uint32_t h, Tvg_Colorspace cs, bool user_owned);
+
+/**
  * @brief Loads a picture data from a memory block of a given size.
  *
  * ThorVG efficiently caches the loaded data using the specified @p data address as a key
@@ -2830,13 +2849,28 @@ TVG_API Tvg_Result tvg_text_get_text_metrics(const Tvg_Paint text, Tvg_Text_Metr
  *                  following the processed UTF-8 character.
  *
  * @return TVG_RESULT_INSUFFICIENT_CONDITION if no font or size has been set yet.
- * @return TVG_RESULT_INVALID_ARGUMENT if the given character is invalid or not supported.
+ * @return TVG_RESULT_INVALID_ARGUMENT if the character or its glyph data is invalid.
  *
  * @see Tvg_Glyph_Metrics
  * @note Currently, ThorVG only supports horizontal text layout.
  * @note Experimental API
  */
 TVG_API Tvg_Result tvg_text_get_glyph_metrics(const Tvg_Paint text, const char* ch, Tvg_Glyph_Metrics* metrics, const char** next);
+
+/**
+ * @brief Retrieves the number of glyphs in the laid-out text.
+ *
+ * @param[in] text The text object.
+ *
+ * @return The number of output glyphs, or zero if @p text is NULL or text layout is unavailable.
+ *
+ * @note Each displayed Unicode codepoint counts as one glyph, including spaces and missing glyphs.
+ *       Line breaks and characters omitted by ellipsis are excluded.
+ *       Dots added for ellipsis are included.
+ * @see tvg_text_get_text()
+ * @note Experimental API
+ */
+TVG_API uint32_t tvg_text_get_length(const Tvg_Paint text);
 
 /**
  * @brief Loads a scalable font data from a file.
