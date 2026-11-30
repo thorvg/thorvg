@@ -171,8 +171,8 @@ bool GlRenderer::culled(const RenderRegion& box)
 {
     if (!mPartialDraw) return false;
     if (!mRenderBounds.intersected(box)) return true;
-    ARRAY_FOREACH(p, mRenderRegions) {
-        if (p->intersected(box)) return false;
+    for (const auto& region : mRenderRegions) {
+        if (region.intersected(box)) return false;
     }
     return true;
 }
@@ -1114,9 +1114,9 @@ bool GlRenderer::preRender()
         mDirtyRegion.commit();
         mRenderBounds = {INT32_MAX, INT32_MAX, 0, 0};
         for (int idx = 0; idx < RenderDirtyRegion::PARTITIONING; ++idx) {
-            ARRAY_FOREACH(p, mDirtyRegion.get(idx)) {
-                mRenderRegions.push(*p);
-                mRenderBounds.add(*p);
+            for (const auto& region : mDirtyRegion.get(idx)) {
+                mRenderRegions.push(region);
+                mRenderBounds.add(region);
             }
         }
         // blended scenes composite without the depth test and would leak into the gaps between the regions

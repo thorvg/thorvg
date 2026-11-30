@@ -244,8 +244,8 @@ void GlComposeTask::run(GlStateCache& state)
         state.clearDepth(1.0);
         GL_CHECK(glClear(GL_STENCIL_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
         state.clearDepth(0.0);
-        ARRAY_FOREACH(p, *partial) {
-            state.scissor(p->sx(), fbo->height - p->yMax, p->sw(), p->sh());
+        for (const auto& region : *partial) {
+            state.scissor(region.sx(), fbo->height - region.yMax, region.sw(), region.sh());
             GL_CHECK(glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
         }
     } else {
