@@ -213,7 +213,7 @@ static SwOutline* _genDashOutline(const RenderShape* rshape, SwMpool* mpool, uns
     RenderPath trim;
     auto path = &rshape->path;
     if (trimmed) {
-        if (!rshape->stroke->trim.trim(*path, trim)) return nullptr;
+        if (!rshape->strk->trim.trim(*path, trim)) return nullptr;
         path = &trim;
     }
 
@@ -224,14 +224,14 @@ static SwOutline* _genDashOutline(const RenderShape* rshape, SwMpool* mpool, uns
     auto pts = path->pts.data;
 
     SwDashStroke dash;
-    dash.pattern = rshape->stroke->dash.pattern;
-    dash.cnt = rshape->stroke->dash.count;
-    auto offset = rshape->stroke->dash.offset;
+    dash.pattern = rshape->strk->dash.pattern;
+    dash.cnt = rshape->strk->dash.count;
+    auto offset = rshape->strk->dash.offset;
 
     //offset
     uint32_t offIdx = 0;
     if (!tvg::zero(offset)) {
-        auto length = rshape->stroke->dash.length;
+        auto length = rshape->strk->dash.length;
         bool isOdd = dash.cnt % 2;
         if (isOdd) length *= 2;
 
@@ -258,7 +258,7 @@ static SwOutline* _genDashOutline(const RenderShape* rshape, SwMpool* mpool, uns
     }
 
     //zero length segment with non-butt cap still should be rendered as a point - only the caps are visible
-    auto validPoint = rshape->stroke->cap != StrokeCap::Butt;
+    auto validPoint = rshape->strk->cap != StrokeCap::Butt;
     while (--cmdCnt > 0) {
         switch (*cmds) {
             case PathCommand::Close: {
@@ -320,7 +320,7 @@ static SwOutline* _genOutline(const RenderShape* rshape, SwMpool* mpool, unsigne
 {
     auto outline = mpool->outline(tid);
     if (trimmed) {
-        if (!rshape->stroke->trim.trim(rshape->path, *const_cast<RenderPath*>(outline->path))) return nullptr;
+        if (!rshape->strk->trim.trim(rshape->path, *const_cast<RenderPath*>(outline->path))) return nullptr;
     } else {
         outline->path = &rshape->path;
     }
@@ -414,7 +414,7 @@ bool shapeGenStrokeRle(SwShape& shape, const RenderShape* rshape, const Matrix& 
 {
     shapeResetStroke(shape, rshape, transform, mpool, tid);
 
-    auto dash = (rshape->stroke->dash.length > DASH_PATTERN_THRESHOLD);
+    auto dash = (rshape->strk->dash.length > DASH_PATTERN_THRESHOLD);
     SwOutline* outline;
 
     if (dash) outline = _genDashOutline(rshape, mpool, tid, rshape->trimpath());

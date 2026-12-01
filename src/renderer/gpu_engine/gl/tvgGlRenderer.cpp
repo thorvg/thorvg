@@ -1257,8 +1257,8 @@ bool GlRenderer::renderShape(RenderData data)
         if (shape->valid.stroke) {
             if (const auto& gradient = shape->rshape->strokeFill()) {
                 drawPrimitive(*shape, gradient, RenderUpdateFlag::GradientStroke, drawDepth2);
-            } else if (shape->rshape->stroke->color.a > 0) {
-                drawPrimitive(*shape, shape->rshape->stroke->color, RenderUpdateFlag::Stroke, drawDepth2);
+            } else if (shape->rshape->strk->color.a > 0) {
+                drawPrimitive(*shape, shape->rshape->strk->color, RenderUpdateFlag::Stroke, drawDepth2);
             }
         }
     };
@@ -1339,7 +1339,7 @@ RenderData GlRenderer::prepare(const RenderShape& rshape, RenderData data, const
 
     auto update = (flags & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform)) ||
         // prepare the stroke path when a stroke becomes visible without a path or transform change.
-        ((flags & RenderUpdateFlag::Stroke) && rshape.stroke && std::isfinite(rshape.strokeWidth()) && !tvg::zero(rshape.strokeWidth()) && shape->geometry.optStrokePath.empty());
+        ((flags & RenderUpdateFlag::Stroke) && rshape.strk && std::isfinite(rshape.strokeWidth()) && !tvg::zero(rshape.strokeWidth()) && shape->geometry.optStrokePath.empty());
 
     if (update) {
         shape->valid.fill = shape->geometry.tesselateShape(rshape, shape->multiplier);

@@ -228,7 +228,7 @@ GpuOptimizeResult gpuOptimize(const RenderShape& shape, const Matrix& matrix, Re
     auto path = &shape.path;
     if (shape.trimpath()) {
         auto& trimmed = RenderPath::scratch();
-        if (!shape.stroke->trim.trim(*path, trimmed)) return GpuOptimizeResult::Normal;
+        if (!shape.strk->trim.trim(*path, trimmed)) return GpuOptimizeResult::Normal;
         path = &trimmed;
     }
     const auto& in = *path;
@@ -830,17 +830,17 @@ void StrokeDashPath::cubicTo(RenderPath& out, const Point& cnt1, const Point& cn
 
 bool gpuStrokeDash(const RenderShape& rs, RenderPath& out, const Matrix* transform)
 {
-    if (!rs.stroke || rs.stroke->dash.count == 0 || rs.stroke->dash.length < DASH_PATTERN_THRESHOLD) return false;
+    if (!rs.strk || rs.strk->dash.count == 0 || rs.strk->dash.length < DASH_PATTERN_THRESHOLD) return false;
 
     out.cmds.reserve(20 * rs.path.cmds.count);
     out.pts.reserve(20 * rs.path.pts.count);
 
-    StrokeDashPath dash(rs.stroke->dash);
-    auto allowDot = rs.stroke->cap != StrokeCap::Butt;
+    StrokeDashPath dash(rs.strk->dash);
+    auto allowDot = rs.strk->cap != StrokeCap::Butt;
 
     if (rs.trimpath()) {
         RenderPath tpath;
-        if (rs.stroke->trim.trim(rs.path, tpath)) return dash.gen(tpath, out, allowDot, transform);
+        if (rs.strk->trim.trim(rs.path, tpath)) return dash.gen(tpath, out, allowDot, transform);
         else return false;
     }
     return dash.gen(rs.path, out, allowDot, transform);
