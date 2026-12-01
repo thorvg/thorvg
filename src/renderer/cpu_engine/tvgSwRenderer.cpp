@@ -103,15 +103,15 @@ struct SwShapeTask : SwTask
        Additionally, the stroke style should not be dashed. */
     bool antialiasing(float strokeWidth)
     {
-        return renderer->antiAlias && (strokeWidth < 2.0f || rshape->stroke->dash.count > 0 || rshape->stroke->first || rshape->trimpath() || rshape->stroke->color.a < 255);
+        return renderer->antiAlias && (strokeWidth < 2.0f || rshape->strk->dash.count > 0 || rshape->strk->first || rshape->trimpath() || rshape->strk->color.a < 255);
     }
 
     float validStrokeWidth(bool clipper)
     {
-        if (!rshape->stroke || tvg::zero(rshape->stroke->width)) return 0.0f;
-        if (!clipper && (!rshape->stroke->fill && (rshape->stroke->color.a == 0))) return 0.0f;
-        if (tvg::zero(rshape->stroke->trim.begin - rshape->stroke->trim.end)) return 0.0f;
-        return (rshape->stroke->width * sqrt(transform.e11 * transform.e11 + transform.e12 * transform.e12));
+        if (!rshape->strk || tvg::zero(rshape->strk->width)) return 0.0f;
+        if (!clipper && (!rshape->strk->fill && (rshape->strk->color.a == 0))) return 0.0f;
+        if (tvg::zero(rshape->strk->trim.begin - rshape->strk->trim.end)) return 0.0f;
+        return (rshape->strk->width * sqrt(transform.e11 * transform.e11 + transform.e12 * transform.e12));
     }
 
     bool clip(SwRle* target) override
@@ -498,11 +498,11 @@ bool SwRenderer::renderShape(RenderData data)
                 for (auto& p : dirtyRegion.get(idx)) {
                     if (task->curBox.xMax <= p.xMin) break;  // dirtyRegion is sorted in x order
                     if (task->rshape->strokeFirst()) {
-                        if (task->rshape->stroke && task->curBox.intersected(p)) stroke(task, surface, RenderRegion::intersect(task->curBox, p));
+                        if (task->rshape->strk && task->curBox.intersected(p)) stroke(task, surface, RenderRegion::intersect(task->curBox, p));
                         if (task->shape.bbox.intersected(p)) fill(task, surface, RenderRegion::intersect(task->shape.bbox, p));
                     } else {
                         if (task->shape.bbox.intersected(p)) fill(task, surface, RenderRegion::intersect(task->shape.bbox, p));
-                        if (task->rshape->stroke && task->curBox.intersected(p)) stroke(task, surface, RenderRegion::intersect(task->curBox, p));
+                        if (task->rshape->strk && task->curBox.intersected(p)) stroke(task, surface, RenderRegion::intersect(task->curBox, p));
                     }
                 }
             }

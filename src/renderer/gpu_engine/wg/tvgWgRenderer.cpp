@@ -280,10 +280,10 @@ RenderData WgRenderer::prepare(const RenderShape& rshape, RenderData data, const
     }
     // stroke
     if (shape->stroke.setting.valid) {
-        if (rshape.stroke->fill && flags & (RenderUpdateFlag::GradientStroke | RenderUpdateFlag::Transform)) {
-            shape->stroke.setting.update(mContext, rshape.stroke->fill, nullptr, (flags & RenderUpdateFlag::GradientStroke));
+        if (rshape.strk->fill && flags & (RenderUpdateFlag::GradientStroke | RenderUpdateFlag::Transform)) {
+            shape->stroke.setting.update(mContext, rshape.strk->fill, nullptr, (flags & RenderUpdateFlag::GradientStroke));
         } else if (flags & (RenderUpdateFlag::Stroke | RenderUpdateFlag::GradientStroke)) {
-            shape->stroke.solid.color = rshape.stroke->color;
+            shape->stroke.solid.color = rshape.strk->color;
             shape->stroke.setting.fillType = WgRenderSettingsType::Solid;
         }
     }

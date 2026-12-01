@@ -417,13 +417,19 @@ struct RenderShape
     RenderPath path;
     Fill *fill = nullptr;
     RenderColor color{};
-    RenderStroke *stroke = nullptr;
+    RenderStroke *strk = nullptr;
     FillRule rule = FillRule::NonZero;
 
     ~RenderShape()
     {
         delete(fill);
-        delete(stroke);
+        delete(strk);
+    }
+
+    RenderStroke* stroke()
+    {
+        if (!strk) strk = new RenderStroke;
+        return strk;
     }
 
     void fillColor(uint8_t* r, uint8_t* g, uint8_t* b, uint8_t* a) const
@@ -436,57 +442,57 @@ struct RenderShape
 
     bool trimpath() const
     {
-        return stroke ? stroke->trim.valid() : false;
+        return strk ? strk->trim.valid() : false;
     }
 
     bool strokeFirst() const
     {
-        return (stroke && stroke->first) ? true : false;
+        return (strk && strk->first) ? true : false;
     }
 
     float strokeWidth() const
     {
-        return stroke ? stroke->width : 0.0f;
+        return strk ? strk->width : 0.0f;
     }
 
     bool strokeFill(uint8_t* r, uint8_t* g, uint8_t* b, uint8_t* a) const
     {
-        if (!stroke) return false;
+        if (!strk) return false;
 
-        if (r) *r = stroke->color.r;
-        if (g) *g = stroke->color.g;
-        if (b) *b = stroke->color.b;
-        if (a) *a = stroke->color.a;
+        if (r) *r = strk->color.r;
+        if (g) *g = strk->color.g;
+        if (b) *b = strk->color.b;
+        if (a) *a = strk->color.a;
 
         return true;
     }
 
     const Fill* strokeFill() const
     {
-        return stroke ? stroke->fill : nullptr;
+        return strk ? strk->fill : nullptr;
     }
 
     uint32_t strokeDash(const float** dashPattern, float* offset) const
     {
-        if (!stroke) return 0;
-        if (dashPattern) *dashPattern = stroke->dash.pattern;
-        if (offset) *offset = stroke->dash.offset;
-        return stroke->dash.count;
+        if (!strk) return 0;
+        if (dashPattern) *dashPattern = strk->dash.pattern;
+        if (offset) *offset = strk->dash.offset;
+        return strk->dash.count;
     }
 
     StrokeCap strokeCap() const
     {
-        return stroke ? stroke->cap : StrokeCap::Square;
+        return strk ? strk->cap : StrokeCap::Square;
     }
 
     StrokeJoin strokeJoin() const
     {
-        return stroke ? stroke->join : StrokeJoin::Bevel;
+        return strk ? strk->join : StrokeJoin::Bevel;
     }
 
     float strokeMiterlimit() const
     {
-        return stroke ? stroke->miterlimit : 4.0f;
+        return strk ? strk->miterlimit : 4.0f;
     }
 };
 

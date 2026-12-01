@@ -238,7 +238,7 @@ void LottieBuilder::updateTransform(LottieGroup* parent, LottieObject** child, f
         if (inverse(&m, &im)) {
             auto& rs = to<ShapeImpl>(ctx->propagator)->rs;
             if (rs.fill) rs.fill->transform(rs.fill->transform() * im);
-            if (rs.stroke && rs.stroke->fill) rs.stroke->fill->transform(rs.stroke->fill->transform() * im);
+            if (rs.strk && rs.strk->fill) rs.strk->fill->transform(rs.strk->fill->transform() * im);
         }
     }
 }
@@ -835,11 +835,11 @@ void LottieBuilder::updateTrimpath(TVG_UNUSED LottieGroup* parent, LottieObject*
     float begin, end;
     trimpath->segment(frameNo, begin, end, tween, exps);
 
-    if (to<ShapeImpl>(ctx->propagator)->rs.stroke) {
+    if (to<ShapeImpl>(ctx->propagator)->rs.strk) {
         auto length = fabsf(begin - end);
         auto tmp = begin;
-        begin = (length * to<ShapeImpl>(ctx->propagator)->rs.stroke->trim.begin) + tmp;
-        end = (length * to<ShapeImpl>(ctx->propagator)->rs.stroke->trim.end) + tmp;
+        begin = (length * to<ShapeImpl>(ctx->propagator)->rs.strk->trim.begin) + tmp;
+        end = (length * to<ShapeImpl>(ctx->propagator)->rs.strk->trim.end) + tmp;
     }
 
     ctx->propagator->trimpath(begin, end, trimpath->type == LottieTrimpath::Type::Simultaneous);

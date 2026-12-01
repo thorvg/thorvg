@@ -122,7 +122,7 @@ void WgShape::expand(const BBox& bbox)
 void WgShape::update(const RenderShape& rshape, const RenderRegion& vport, uint8_t shapeOpacity, uint8_t strokeOpacity, uint8_t opacity)
 {
     shape.setting.valid = rshape.fill || (rshape.color.a * opacity > 0);
-    stroke.setting.valid = rshape.stroke && (rshape.stroke->fill || (rshape.stroke->color.a * opacity > 0));
+    stroke.setting.valid = rshape.strk && (rshape.strk->fill || (rshape.strk->color.a * opacity > 0));
 
     shape.solid.opacity = shapeOpacity;
     stroke.solid.opacity = strokeOpacity;
@@ -175,7 +175,7 @@ void WgShape::update(const RenderShape& rshape, const Matrix& transform, RenderU
         }
     }
     // update strokes shapes
-    if (rshape.stroke && (updatePath || (flag & (RenderUpdateFlag::Stroke | RenderUpdateFlag::GradientStroke)))) {
+    if (rshape.strk && (updatePath || (flag & (RenderUpdateFlag::Stroke | RenderUpdateFlag::GradientStroke)))) {
         auto qualityScale = scaling(transform);
         auto strokeWidthWorld = strokeWidth * qualityScale;
         if (!std::isfinite(strokeWidthWorld)) strokeWidthWorld = strokeWidth;
