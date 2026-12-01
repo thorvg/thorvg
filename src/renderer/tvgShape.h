@@ -217,15 +217,19 @@ struct ShapeImpl : Shape
     void strokeCap(StrokeCap cap)
     {
         if (!rs.stroke) rs.stroke = new RenderStroke();
-        rs.stroke->cap = cap;
-        impl.mark(RenderUpdateFlag::Stroke);
+        if (rs.stroke->cap != cap) {
+            rs.stroke->cap = cap;
+            impl.mark(RenderUpdateFlag::Stroke);
+        }
     }
 
     void strokeJoin(StrokeJoin join)
     {
         if (!rs.stroke) rs.stroke = new RenderStroke();
-        rs.stroke->join = join;
-        impl.mark(RenderUpdateFlag::Stroke);
+        if (rs.stroke->join != join) {
+            rs.stroke->join = join;
+            impl.mark(RenderUpdateFlag::Stroke);
+        }
     }
 
     Result strokeMiterlimit(float miterlimit)
@@ -233,10 +237,11 @@ struct ShapeImpl : Shape
         // https://www.w3.org/TR/SVG2/painting.html#LineJoin
         // - A negative value for stroke-miterlimit must be treated as an illegal value.
         if (miterlimit < 0.0f) return Result::InvalidArguments;
-        if (!rs.stroke) rs.stroke = new RenderStroke();
-        rs.stroke->miterlimit = miterlimit;
-        impl.mark(RenderUpdateFlag::Stroke);
-
+        if (!rs.stroke) rs.stroke = new RenderStroke;
+        if (rs.stroke->miterlimit != miterlimit) {
+            rs.stroke->miterlimit = miterlimit;
+            impl.mark(RenderUpdateFlag::Stroke);
+        }
         return Result::Success;
     }
 
@@ -308,8 +313,10 @@ struct ShapeImpl : Shape
     void strokeFirst(bool first)
     {
         if (!rs.stroke) rs.stroke = new RenderStroke();
-        rs.stroke->first = first;
-        impl.mark(RenderUpdateFlag::Stroke);
+        if (rs.stroke->first != first) {
+            rs.stroke->first = first;
+            impl.mark(RenderUpdateFlag::Stroke);
+        }
     }
 
     Result fill(Fill* f)
