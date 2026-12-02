@@ -315,8 +315,7 @@ struct SceneImpl : Scene
         auto itr = paints.begin();
         while (itr != paints.end()) {
             auto paint = PAINT((*itr));
-            //when the paint is destroyed damage will be triggered
-            if (paint->refCnt > 1 && partialDmg) paint->damage();
+            if (partialDmg) paint->damage();
             paint->unref();
             paints.erase(itr++);
         }
@@ -328,13 +327,14 @@ struct SceneImpl : Scene
 
     Result remove(Paint* paint)
     {
-        if (PAINT(paint)->parent != this) return Result::InsufficientCondition;
+        auto child = PAINT(paint);
+        if (child->parent != this) return Result::InsufficientCondition;
         // A clipper or a mask shares its host's parent, but isn't one of the paints
         auto itr = find(paints.begin(), paints.end(), paint);
         if (itr == paints.end()) return Result::InsufficientCondition;
-        //when the paint is destroyed damage will be triggered
-        if (PAINT(paint)->refCnt > 1) PAINT(paint)->damage();
-        PAINT(paint)->unref();
+        if (effects || fixed) impl.damage(vport);
+        else child->damage();
+        child->unref();
         paints.erase(itr);
         return Result::Success;
     }
