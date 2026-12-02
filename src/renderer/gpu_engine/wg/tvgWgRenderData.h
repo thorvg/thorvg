@@ -110,6 +110,7 @@ struct WgShape : WgPaint
     bool convex;
     bool strokeFirst;
     bool strokeOverlapFree;
+    bool strokeNonZero;
 
     void expand(const BBox& bb);
     void update(const RenderShape& rshape, const RenderRegion& vport, uint8_t shapeOpacity, uint8_t strokeOpacity, uint8_t opacity);

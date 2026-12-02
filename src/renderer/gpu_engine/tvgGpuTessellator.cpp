@@ -21,6 +21,7 @@
  */
 
 #include "tvgGpuTessellator.h"
+#include "tvgStroke.h"
 
 namespace tvg
 {
@@ -34,7 +35,7 @@ static inline void _growFillBuffer(Array<T>& buffer, uint32_t extra)
     buffer.grow(std::max(extra, slack));
 }
 
-GpuFill gpuTessellateFill(const RenderPath& path, Array<Point>& vertices, Array<uint32_t>& indices)
+GpuFill gpuTessellateFill(const RenderPath& path, Array<Point>& vertices, Array<uint32_t>& indices, float qualityScale)
 {
     GpuFill result;
     if (path.pts.count <= 2) return result;
@@ -99,7 +100,7 @@ GpuFill gpuTessellateFill(const RenderPath& path, Array<Point>& vertices, Array<
                 Bezier curve{pts[-1], pts[0], pts[1], pts[2]};
                 if (probe.convex && gpuEdgesCross(curve.start, curve.ctrl1, curve.ctrl2, curve.end)) probe.convex = false;
 
-                auto count = std::max(2u, curve.segments());
+                auto count = std::max(2u, curve.segments(qualityScale));
                 _growFillBuffer(vertices, count);
                 _growFillBuffer(indices, count * 3);
                 float step = 1.f / count;
@@ -117,6 +118,99 @@ GpuFill gpuTessellateFill(const RenderPath& path, Array<Point>& vertices, Array<
     finishContour();
     result.convex = probe.convex;
     return result;
+}
+
+static bool _hasWideClosedCurve(const RenderPath& path, float width)
+{
+    auto pts = path.pts.data;
+    auto start = pts;
+    auto first = pts;
+    auto hasCubic = false;
+
+    auto fitsStrokeWidth = [&]() {
+        BBox box{*start, *start};
+        for (auto pt = first; pt < pts; ++pt) {
+            box = {tvg::min(box.min, *pt), tvg::max(box.max, *pt)};
+            if (box.w() > width || box.h() > width) return false;
+        }
+        return box.w() > 0.0f && box.h() > 0.0f;
+    };
+
+    for (auto cmd : path.cmds) {
+        switch (cmd) {
+            case PathCommand::MoveTo:
+                start = pts++;
+                first = pts;
+                hasCubic = false;
+                break;
+            case PathCommand::LineTo:
+                ++pts;
+                break;
+            case PathCommand::CubicTo:
+                pts += 3;
+                hasCubic = true;
+                break;
+            case PathCommand::Close:
+                if (hasCubic && fitsStrokeWidth()) return true;
+                first = pts;
+                hasCubic = false;
+                break;
+        }
+    }
+    return false;
+}
+
+bool gpuStrokeOutline(const RenderShape& shape, const RenderPath& preparedPath, bool dashed, float qualityScale, Array<Point>& vertices, Array<uint32_t>& indices, GpuFill& result)
+{
+    // Below four pixels, a contour that fits inside the stroke is only a few pixels across, so skip the scan.
+    constexpr auto MIN_OUTLINE_WIDTH_PX = 4.0f;
+    auto width = shape.strokeWidth();
+    if (shape.strokeJoin() != StrokeJoin::Round || width * qualityScale < MIN_OUTLINE_WIDTH_PX) return false;
+
+    // Check closure here because dashing can split a closed curve into open pieces after gpuOptimize().
+    const auto& path = (dashed || shape.trimpath()) ? preparedPath : shape.path;
+    if (!_hasWideClosedCurve(path, width)) return false;
+
+    Array<Point> scaled;
+    auto origin = path.pts.first();
+    // Prescale magnified paths so small curves survive the stroker's fixed tolerances.
+    // Tessellation uses unit scale for prescaled outlines.
+    auto outlineScale = 1.0f;
+    if (qualityScale > 1.0f && std::isfinite(width * qualityScale)) {
+        outlineScale = qualityScale;
+        scaled.reserve(path.pts.count);
+        for (auto& pt : path.pts) {
+            auto sp = (pt - origin) * outlineScale;
+            if (!std::isfinite(sp.x) || !std::isfinite(sp.y)) {
+                outlineScale = 1.0f;
+                break;
+            }
+            scaled.data[scaled.count++] = sp;
+        }
+    }
+
+    StrokeBorder borders[2];
+    StrokeOutline stroke{};
+    stroke.width = width * 0.5f * outlineScale;
+    stroke.cap = shape.strokeCap();
+    stroke.join = StrokeJoin::Round;
+    stroke.borders[0] = &borders[0];
+    stroke.borders[1] = &borders[1];
+
+    stroke.parse(path.cmds, outlineScale > 1.0f ? scaled : path.pts);
+    auto& outline = RenderPath::scratch();
+    stroke.exportOutline(outline);
+    result = gpuTessellateFill(outline, vertices, indices, outlineScale > 1.0f ? 1.0f : qualityScale);
+    if (indices.empty()) {
+        vertices.clear();
+        result = {};
+    } else if (outlineScale > 1.0f) {
+        auto invScale = 1.0f / outlineScale;
+        for (auto& v : vertices) v = v * invScale + origin;
+        result.bbox.min = result.bbox.min * invScale + origin;
+        result.bbox.max = result.bbox.max * invScale + origin;
+    }
+    return true;
 }
 
 }  // namespace tvg

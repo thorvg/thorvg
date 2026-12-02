@@ -356,7 +356,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
 
     // A copied destination can be overwritten repeatedly. Native blending
     // must keep stencil coverage even for opaque, overlapping strokes.
-    if (stroke && (dstCopyFbo || (!blendShape && a == 255))) {
+    if (stencilMode == GlStencilMode::Stroke && (dstCopyFbo || (!blendShape && a == 255))) {
         stencilMode = GlStencilMode::None;
     }
 
@@ -501,7 +501,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const Fill* fill, RenderUpdateFla
     bindBlendTarget(task, dstCopyFbo, viewRegion, 3);
 
     auto stencilMode = shape.geometry.stencilMode(flag);
-    if (stroke && (dstCopyFbo || (mBlendMethod == BlendMethod::Normal && opaque))) stencilMode = GlStencilMode::None;
+    if (stencilMode == GlStencilMode::Stroke && (dstCopyFbo || (mBlendMethod == BlendMethod::Normal && opaque))) stencilMode = GlStencilMode::None;
     auto preparation = mStencilCoverBatch.prepare(*this, task, shape, flag, stencilMode, nullptr, viewBounds);
 
     mStencilCoverBatch.draw(currentPass(), task, preparation);

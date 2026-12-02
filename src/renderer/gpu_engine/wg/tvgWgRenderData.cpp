@@ -184,19 +184,24 @@ void WgShape::update(const RenderShape& rshape, const Matrix& transform, RenderU
 
         //run stroking only if it's valid
         if (!tvg::zero(strokeWidthWorld)) {
-            WgStroker stroker(&stroke.mesh, strokeWidth, rshape.strokeCap(), rshape.strokeJoin(), rshape.strokeMiterlimit(), qualityScale);
             auto& dashed = RenderPath::scratch();
-            if (gpuStrokeDash(rshape, dashed, nullptr)) stroker.run(dashed);
-            else stroker.run(optStrokePath);
-            strokeOverlapFree = stroker.overlapFree;
+            auto hasDash = gpuStrokeDash(rshape, dashed, nullptr);
+            const auto& path = hasDash ? dashed : optStrokePath;
+            GpuFill result;
+            strokeNonZero = gpuStrokeOutline(rshape, path, hasDash, qualityScale, stroke.mesh.vbuffer, stroke.mesh.ibuffer, result);
+            if (!strokeNonZero) {
+                WgStroker stroker(&stroke.mesh, strokeWidth, rshape.strokeCap(), rshape.strokeJoin(), rshape.strokeMiterlimit(), qualityScale);
+                stroker.run(path);
+                strokeOverlapFree = stroker.overlapFree;
+                result.bbox = stroker.getBBox();
+            }
             stroke.setting.opacityMultiplier = 1.0f;
             if (stroke.mesh.ibuffer.empty()) {
                 stroke.mesh.clear();
             } else {
-                auto bbox = stroker.getBBox();
-                stroke.bbox = bbox;
-                stroke.bboxMesh.bbox(bbox.min, bbox.max);
-                auto strokeBounds = gpuTransformBounds(stroker.bounds(), transform);
+                stroke.bbox = result.bbox;
+                stroke.bboxMesh.bbox(stroke.bbox.min, stroke.bbox.max);
+                auto strokeBounds = gpuTransformBounds(result.bounds(), transform);
                 expand({{(float)strokeBounds.xMin, (float)strokeBounds.yMin}, {(float)strokeBounds.xMax, (float)strokeBounds.yMax}});
             }
         }

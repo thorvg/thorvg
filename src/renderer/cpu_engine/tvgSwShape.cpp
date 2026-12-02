@@ -422,7 +422,7 @@ bool shapeGenStrokeRle(SwShape& shape, const RenderShape* rshape, const Matrix& 
     else outline = shape.outline ? shape.outline : _genOutline(rshape, mpool, tid, rshape->trimpath());
     if (!outline) return false;
 
-    if (!strokeParseOutline(shape.stroke, *outline)) return false;
+    shape.stroke->parse(outline->path->cmds, outline->path->pts);
     BBox bbox;
     outline = strokeExportOutline(shape.stroke, mpool, tid);
     if (outline->path->empty()) return false;
@@ -442,7 +442,7 @@ bool shapeStrokeBBox(SwShape& shape, const RenderShape* rshape, Point* pt4, cons
 
         if (!shape.stroke) shape.stroke = tvg::calloc<SwStroke>(1, sizeof(SwStroke));
         strokeReset(shape.stroke, rshape, m, mpool, 0);
-        strokeParseOutline(shape.stroke, *outline);
+        shape.stroke->parse(outline->path->cmds, outline->path->pts);
 
         auto func = [](SwStrokeBorder* border, const Matrix& m, Point& min, Point& max) {
             for (auto& pts : border->pts) {

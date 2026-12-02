@@ -73,10 +73,35 @@ void WgPaintPool::release(WgContext& context)
 
 struct WgIntersector
 {
-    bool intersect(const Array<WgPaint*>& clips, const Point& pt)
+    Array<Matrix> clipInverses;
+
+    bool prepareClips(const Array<WgPaint*>& clips)
     {
         for (auto& c : clips) {
             auto clip = static_cast<const WgShape*>(c);
+            if (clip->stroke.mesh.vbuffer.empty()) continue;
+
+            if (!inverse(&clip->transform, &clipInverses.next())) return false;
+        }
+        return true;
+    }
+
+    bool strokeContains(const WgShape* shape, const Point& p)
+    {
+        const auto& mesh = shape->stroke.mesh;
+        return shape->stroke.bbox.inside(p) && gpuPointInStrokeMesh(p, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count, shape->strokeNonZero);
+    }
+
+    bool intersect(const Array<WgPaint*>& clips, const Point& pt)
+    {
+        auto itransform = clipInverses.begin();
+        for (auto& c : clips) {
+            auto clip = static_cast<const WgShape*>(c);
+            if (!clip->stroke.mesh.vbuffer.empty()) {
+                const auto& transform = *itransform++;
+                if (!strokeContains(clip, pt * transform)) return false;
+                continue;
+            }
             const auto& mesh = clip->shape.mesh;
             if (!clip->shape.bbox.inside(pt) || !gpuPointInFillMesh(pt, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count, clip->fillRule)) return false;
         }
@@ -88,6 +113,7 @@ struct WgIntersector
         auto validFill = shape->shape.setting.valid && !shape->shape.mesh.ibuffer.empty();
         auto validStroke = shape->stroke.setting.valid && !shape->stroke.mesh.ibuffer.empty();
         if (!validFill && !validStroke) return false;
+        if (!prepareClips(shape->clips)) return false;
 
         Matrix itransform;
         if (validStroke && !inverse(&shape->transform, &itransform)) validStroke = false;
@@ -100,11 +126,7 @@ struct WgIntersector
                 Point pt{(float)x + region.xMin, (float)py + region.yMin};
                 const auto& mesh = shape->shape.mesh;
                 auto hit = validFill ? shape->shape.bbox.inside(pt) && gpuPointInFillMesh(pt, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count, shape->fillRule) : false;
-                if (!hit && validStroke) {
-                    auto p = pt * itransform;
-                    const auto& mesh = shape->stroke.mesh;
-                    hit = shape->stroke.bbox.inside(p) && gpuPointInAnyMesh(p, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count);
-                }
+                if (!hit && validStroke) hit = strokeContains(shape, pt * itransform);
                 if (hit && intersect(shape->clips, pt)) return true;
             }
         }
@@ -114,6 +136,7 @@ struct WgIntersector
     bool intersect(const WgImage* image, const RenderRegion& region)
     {
         if (image->mesh.ibuffer.count < 6) return false;
+        if (!prepareClips(image->clips)) return false;
 
         const auto& mesh = image->mesh;
         Point triangle[6];
