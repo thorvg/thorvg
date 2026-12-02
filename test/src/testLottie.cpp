@@ -145,10 +145,25 @@ TEST_CASE("Lottie Slot", "[tvgLottie]")
             "bezier_path":{"p":{"a":1,"k":[{"i":{"x":0.833,"y":0.833},"o":{"x":0.167,"y":0.167},"t":0,"s":[{"c":true,"i":[[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0]],"v":[[-50,-50],[50,-50],[0,50]]}]},{"t":100,"s":[{"c":true,"i":[[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0]],"v":[[-80,-80],[80,-80],[0,80]]}]}]}}
         })";
 
+        uint32_t buffer[1] = {};
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        REQUIRE(canvas->target(buffer, 1, 1, 1, ColorSpace::ARGB8888) == Result::Success);
+        REQUIRE(canvas->add(picture) == Result::Success);
+        auto checkPosition = [&](float offset) {
+            REQUIRE(canvas->update() == Result::Success);
+            auto anchor = picture->paint(Accessor::id("Anchor"));
+            REQUIRE(anchor);
+            REQUIRE(const_cast<Paint*>(anchor)->transform().e13 == offset);
+        };
+
+        // Applying and clearing the slot must move Anchor without advancing the frame.
+        checkPosition(0.0f);
         auto animatedId = animation->gen(animated);
         REQUIRE(animatedId > 0);
         REQUIRE(animation->apply(animatedId) == Result::Success);
+        checkPosition(-156.0f);
         REQUIRE(animation->apply(0) == Result::Success);
+        checkPosition(0.0f);
         REQUIRE(animation->del(animatedId) == Result::Success);
 
         //Slot Test 3: Expression
