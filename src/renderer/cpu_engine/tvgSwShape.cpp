@@ -348,7 +348,7 @@ bool shapeGenRle(SwShape& shape, const RenderShape* rshape, const Matrix& transf
     utilExport(outline, transform, bbox);
 
     shape.outline = outline;
-    shape.fastTrack = !composite && _axisAlignedRect(outline);
+    shape.fastTrack = !composite && (bbox.max.x - bbox.min.x >= 1.0f) && (bbox.max.y - bbox.min.y >= 1.0f) && _axisAlignedRect(outline);
 
     if (!utilBBox(bbox, clipBox, renderBox, shape.fastTrack)) return false;
     shape.bbox = renderBox;
