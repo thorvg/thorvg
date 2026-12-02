@@ -21,6 +21,7 @@
  */
 
 #include "tvgSwCommon.h"
+#include "tvgSwRasterCore.h"
 #include "tvgTaskScheduler.h"
 #include "tvgSwRenderer.h"
 
@@ -355,11 +356,22 @@ void SwRenderer::clearCompositors()
 
 bool SwRenderer::postRender()
 {
-    //Unmultiply alpha if needed
+    // unmultiply alpha if needed
     if (surface->cs == ColorSpace::ABGR8888S || surface->cs == ColorSpace::ARGB8888S) {
-        rasterUnpremultiplySurface(surface);
+        if (fulldraw || dirtyRegion.deactivated()) {
+            rasterUnpremultiplySurface(surface);
+        } else {
+            // pixels outside the dirty regions already use straight alpha.
+            for (int idx = 0; idx < RenderDirtyRegion::PARTITIONING; ++idx) {
+                for (auto& p : dirtyRegion.get(idx)) {
+                    for (auto y = p.yMin; y < p.yMax; ++y) {
+                        rasterUnpremultiply(surface->buf32 + surface->stride * uint32_t(y) + p.xMin, p.w());
+                    }
+                }
+            }
+            surface->premultiplied = false;
+        }
     }
-
     rendered = true;
     return true;
 }
