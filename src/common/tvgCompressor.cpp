@@ -59,16 +59,16 @@ size_t b64Decode(const char* encoded, const size_t len, char** decoded)
             continue;
         }
 
-        auto value1 = B64_INDEX[(size_t)encoded[0]];
-        auto value2 = B64_INDEX[(size_t)encoded[1]];
+        auto value1 = B64_INDEX[static_cast<unsigned char>(encoded[0])];
+        auto value2 = B64_INDEX[static_cast<unsigned char>(encoded[1])];
         output[idx++] = (value1 << 2) + ((value2 & 0x30) >> 4);
 
         if (!encoded[2] || encoded[3] < 0 || encoded[2] == '=' || encoded[2] == '.') break;
-        auto value3 = B64_INDEX[(size_t)encoded[2]];
+        auto value3 = B64_INDEX[static_cast<unsigned char>(encoded[2])];
         output[idx++] = ((value2 & 0x0f) << 4) + ((value3 & 0x3c) >> 2);
 
         if (!encoded[3] || encoded[3] < 0 || encoded[3] == '=' || encoded[3] == '.') break;
-        auto value4 = B64_INDEX[(size_t)encoded[3]];
+        auto value4 = B64_INDEX[static_cast<unsigned char>(encoded[3])];
         output[idx++] = ((value3 & 0x03) << 6) + value4;
         encoded += 4;
     }
