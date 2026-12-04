@@ -114,6 +114,94 @@ private:
     void updateDir(float value, int8_t& prevDir, uint8_t& changes);
 };
 
+enum class GpuBatchKind : uint8_t
+{
+    Single = 0,
+    Solid,
+    Image,
+    Stencil
+};
+
+struct GpuBatchKey
+{
+    RenderRegion viewport = {};
+    uintptr_t resource = 0;
+    GpuBatchKind kind = GpuBatchKind::Single;
+    BlendMethod blend = BlendMethod::Normal;
+    uint8_t subMode = 0;
+    uint8_t opacity = 255;
+
+    bool operator==(const GpuBatchKey& rhs) const
+    {
+        return kind == rhs.kind && blend == rhs.blend && subMode == rhs.subMode && opacity == rhs.opacity && resource == rhs.resource && viewport == rhs.viewport;
+    }
+};
+
+struct GpuBatchRequest
+{
+    GpuBatchKey key = {};
+    RenderRegion bounds = {};
+    uint32_t vertexCount = 0;
+    uint32_t indexCount = 0;
+    bool selfDisjoint = false;
+    bool ySorted = false;
+};
+
+// Track actual draw bounds, including gaps inside their union. The scheduler
+// and blend backdrops both need conservative, bounded overlap tests.
+struct GpuBatchBounds
+{
+    RenderRegion region = {};
+    Array<RenderRegion> regions;
+    bool ySorted = false;
+
+    void reset(const RenderRegion& bounds, bool ySorted);
+    bool intersects(const RenderRegion& bounds) const;
+    void add(const RenderRegion& bounds);
+};
+
+struct GpuBatchSlot
+{
+    GpuBatchKey key = {};
+    GpuBatchBounds bounds;
+    uint32_t vertexCount = 0;
+    uint32_t indexCount = 0;
+    uint32_t itemCount = 0;
+    bool selfDisjoint = false;
+};
+
+struct GpuScheduleMatch
+{
+    void* task = nullptr;
+    uint32_t taskIndex = 0;
+    uint8_t slot = 0;
+    bool promoted = false;
+    bool trackable = false;
+};
+
+struct GpuBatchScheduler
+{
+    static constexpr uint8_t WINDOW_SIZE = 8;
+
+    void reset(void* owner = nullptr);
+    GpuScheduleMatch schedule(void* owner, void* const* tasks, uint32_t taskCount, const GpuBatchRequest& req);
+    const RenderRegion& bounds(const GpuScheduleMatch& match) const { return slots[match.slot].bounds.region; }
+    void bindTask(const GpuScheduleMatch& match, void* task)
+    {
+        if (match.trackable) slotTasks[match.slot] = task;
+    }
+
+    void* owner = nullptr;
+    void* slotTasks[WINDOW_SIZE] = {};
+    GpuBatchSlot slots[WINDOW_SIZE];
+    uint8_t nextSlot = 0;
+
+private:
+    static bool canMerge(const GpuBatchSlot& slot, const GpuBatchRequest& req);
+    static void commitMerge(GpuBatchSlot& slot, const GpuBatchRequest& req);
+    static void initSlot(GpuBatchSlot& slot, const GpuBatchRequest& req);
+};
+
 }  // namespace tvg
 
 #endif  //_TVG_GPU_COMMON_H_
