@@ -741,12 +741,17 @@ void WgCompositor::clipShape(WgContext& context, WgShape* rdata, BlendMethod ble
     }
 }
 
-void WgCompositor::stencilStrokes(WgContext& context, WgShape* rdata)
+void WgCompositor::markStroke(WgContext& context, WgShape* rdata)
 {
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 255);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, stageBufferViewMat[rdata->strokeViewMatIdx], 0, nullptr);
-    wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.direct);
+    wgpuRenderPassEncoderSetPipeline(renderPassEncoder, rdata->strokeNonZero ? pipelines.nonzero : pipelines.direct);
     drawMesh(context, &rdata->stroke.mesh);
+}
+
+void WgCompositor::stencilStrokes(WgContext& context, WgShape* rdata)
+{
+    markStroke(context, rdata);
     if (!rdata->clips.empty()) {
         wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
@@ -762,7 +767,7 @@ void WgCompositor::drawStrokes(WgContext& context, WgShape* rdata)
     if (!rdata->stroke.setting.valid || rdata->stroke.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
     auto& settings = rdata->stroke.setting;
     auto solid = settings.fillType == WgRenderSettingsType::Solid;
-    auto direct = rdata->strokeOverlapFree || (rdata->stroke.solid.opacity == 255 && (solid ? rdata->stroke.solid.color.a == 255 : settings.opaque));
+    auto direct = !rdata->strokeNonZero && (rdata->strokeOverlapFree || (rdata->stroke.solid.opacity == 255 && (solid ? rdata->stroke.solid.color.a == 255 : settings.opaque)));
     auto clipped = !rdata->clips.empty();
     auto strokeView = stageBufferViewMat[rdata->strokeViewMatIdx];
     setScissorRegion(rdata->viewport);
@@ -899,10 +904,7 @@ void WgCompositor::markupClipPath(WgContext& context, WgShape* rdata)
     setScissorRegion(rdata->viewport);
     // markup stencil
     if (rdata->stroke.mesh.vbuffer.count > 0) {
-        wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, stageBufferViewMat[rdata->strokeViewMatIdx], 0, nullptr);
-        wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 255);
-        wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.direct);
-        drawMesh(context, &rdata->stroke.mesh);
+        markStroke(context, rdata);
     } else if (rdata->shape.mesh.vbuffer.count > 0) {
         wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
         WGPURenderPipeline stencilPipeline = (rdata->fillRule == FillRule::NonZero) ? pipelines.nonzero : pipelines.evenodd;

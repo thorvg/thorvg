@@ -122,7 +122,8 @@ struct GlGeometry
     FillRule fillRule;
     bool fillWorld : 1;
     bool convex : 1;
-    bool strokeDirect;
+    bool strokeDirect : 1;
+    bool strokeNonZero : 1;
 };
 
 struct GlDrawable
