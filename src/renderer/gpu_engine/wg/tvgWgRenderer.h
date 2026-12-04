@@ -104,7 +104,7 @@ private:
     WgStencilBatch mStencilBatch;
     WgRenderTargetPool mRenderTargetPool;
     WgPaintPool mPaintPool;
-    GpuShapeTasks mShapeTasks;
+    Array<WgShape*> mPendingShapes;
     WgRenderEffectPool mEffectPool;
     WgTextureMgr mTextures;
     WgContext mContext;

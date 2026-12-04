@@ -136,9 +136,9 @@ void WgShape::updateOpacity()
     stroke.solid.opacity = stroke.setting.update(colorSpace, opacity);
 }
 
-void WgShape::updateGeometry()
+void WgShape::run(TVG_UNUSED unsigned tid)
 {
-    resetGeometry();  // Optimize: bad idea to reset meshes always. it could re-use the meshes if there haven't been any path changes.
+    reset();  // Optimize: bad idea to reset meshes always. it could re-use the meshes if there haven't been any path changes.
 
     convex = false;
     strokeFirst = rshape->strokeFirst();
@@ -212,7 +212,7 @@ void WgShape::updateGeometry()
     updateOpacity();
 }
 
-void WgShape::resetGeometry()
+void WgShape::reset()
 {
     stroke.mesh.clear();
     stroke.bboxMesh.clear();
@@ -225,7 +225,7 @@ void WgShape::resetGeometry()
 
 void WgShape::release(WgContext& context)
 {
-    resetGeometry();
+    reset();
     stroke.setting.release(context);
     shape.setting.release(context);
 };

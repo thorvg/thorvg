@@ -1340,7 +1340,16 @@ RenderData GlRenderer::prepare(const RenderShape& rshape, RenderData data, const
     if (flags & RenderUpdateFlag::Clip) shape->clips = clips;
 
     // TODO: rebuild thin fills and their opacity multiplier when stroke width changes from nonzero to zero?
-    if (!mShapeTasks.request(shape, flags)) shape->opacity *= shape->multiplier;
+    if (flags & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Stroke)) {
+        shape->geometryFlags = flags;
+        if (gpuSmallShape(rshape)) shape->run(0);
+        else {
+            mPendingShapes.push(shape);
+            TaskScheduler::request(shape);
+        }
+    } else {
+        shape->opacity *= shape->multiplier;
+    }
 
     return shape;
 }
@@ -1357,7 +1366,8 @@ bool GlRenderer::preUpdate()
 
 bool GlRenderer::postUpdate()
 {
-    mShapeTasks.done();
+    for (auto shape : mPendingShapes) shape->done();
+    mPendingShapes.clear();
     return true;
 }
 

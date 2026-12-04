@@ -173,7 +173,7 @@ void WgRenderer::disposeObjects()
         auto paint = (WgPaint*)(p);
         paint->clips.clear();
         if (paint->type() == Type::Shape) {
-            static_cast<WgShape*>(paint)->resetGeometry();
+            static_cast<WgShape*>(paint)->reset();
             mPaintPool.recycle(static_cast<WgShape*>(paint));
         } else {
             static_cast<WgImage*>(paint)->release(mTextures, mContext);
@@ -289,7 +289,16 @@ RenderData WgRenderer::prepare(const RenderShape& rshape, RenderData data, const
 
     shape->assign(clips);
 
-    if (!mShapeTasks.request(shape, flags)) shape->updateOpacity();
+    if (flags & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Stroke)) {
+        shape->geometryFlags = flags;
+        if (gpuSmallShape(rshape)) shape->run(0);
+        else {
+            mPendingShapes.push(shape);
+            TaskScheduler::request(shape);
+        }
+    } else {
+        shape->updateOpacity();
+    }
 
     return shape;
 }
@@ -720,7 +729,8 @@ bool WgRenderer::preUpdate()
 bool WgRenderer::postUpdate()
 {
     auto success = !mContext.invalid() && mTextures.flushPreprocess(mContext);
-    mShapeTasks.done();
+    for (auto shape : mPendingShapes) shape->done();
+    mPendingShapes.clear();
     return success;
 }
 

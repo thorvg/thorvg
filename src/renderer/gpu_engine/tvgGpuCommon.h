@@ -25,31 +25,9 @@
 
 #include "tvgMath.h"
 #include "tvgRender.h"
-#include "tvgTaskScheduler.h"
 
 namespace tvg
 {
-
-struct GpuShapeTask : Task
-{
-    const RenderShape* rshape = nullptr;
-    RenderUpdateFlag geometryFlags = RenderUpdateFlag::None;
-
-    virtual void updateGeometry() = 0;
-
-protected:
-    void run(TVG_UNUSED unsigned tid) final { updateGeometry(); }
-};
-
-// Shape tasks borrow the paint's path and stroke until the end of the update.
-struct GpuShapeTasks
-{
-    bool request(GpuShapeTask* task, RenderUpdateFlag flags);
-    void done();
-
-private:
-    Array<GpuShapeTask*> pending;
-};
 
 enum class GpuOptimizeResult : uint8_t
 {
@@ -58,6 +36,7 @@ enum class GpuOptimizeResult : uint8_t
     SkipFill
 };
 
+bool gpuSmallShape(const RenderShape& shape);
 GpuOptimizeResult gpuOptimize(const RenderShape& shape, const Matrix& matrix, RenderPath& fill, RenderPath& stroke);
 RenderRegion gpuTransformBounds(const RenderRegion& bounds, const Matrix& matrix);
 bool gpuEdgesCross(const Point& p0, const Point& p1, const Point& p2, const Point& p3);

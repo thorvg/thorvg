@@ -105,7 +105,7 @@ bool GlIntersector::intersect(const GlImage* image, const RenderRegion& region)
 /* GlShape                                                              */
 /************************************************************************/
 
-void GlShape::updateGeometry()
+void GlShape::run(TVG_UNUSED unsigned tid)
 {
     // A newly enabled stroke needs a local path even if the transform and fill are cached.
     auto width = rshape->strokeWidth();

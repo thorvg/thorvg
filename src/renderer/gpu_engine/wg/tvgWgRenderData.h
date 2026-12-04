@@ -24,6 +24,7 @@
 #define _TVG_WG_RENDER_DATA_H_
 
 #include "tvgWgMesh.h"
+#include "tvgTaskScheduler.h"
 #include "tvgWgShaderTypes.h"
 
 struct WgTextureMgr;
@@ -84,7 +85,7 @@ struct WgPaint
     void assign(const Array<RenderData>& clips);
 };
 
-struct WgShape : WgPaint, GpuShapeTask
+struct WgShape : WgPaint, Task
 {
     struct
     {
@@ -103,9 +104,11 @@ struct WgShape : WgPaint, GpuShapeTask
         BBox bbox;
     } stroke;
 
+    const RenderShape* rshape;
     WgMesh bboxMesh;
     BBox bbox;
     uint32_t strokeViewMatIdx;
+    RenderUpdateFlag geometryFlags;
     FillRule fillRule;
     ColorSpace colorSpace;
     uint8_t opacity;
@@ -116,8 +119,8 @@ struct WgShape : WgPaint, GpuShapeTask
     void expand(const BBox& bb);
     void update(const Matrix& transform, const RenderRegion& vport, ColorSpace cs, uint8_t opacity);
     void updateOpacity();
-    void updateGeometry() override;
-    void resetGeometry();
+    void run(unsigned tid) override;
+    void reset();
     void release(WgContext& context) override;
 
     RenderRegion region() override

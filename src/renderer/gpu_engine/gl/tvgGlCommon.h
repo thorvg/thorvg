@@ -28,6 +28,7 @@
 #include "tvgRender.h"
 #include "tvgMath.h"
 #include "tvgGpuCommon.h"
+#include "tvgTaskScheduler.h"
 
 struct GlStageBuffer;
 struct GlRenderTask;
@@ -138,12 +139,14 @@ struct GlDrawable
     RenderUpdateFlag flags = RenderUpdateFlag::None;  // a backup flag for deferred update
 };
 
-struct GlShape : GlDrawable, GpuShapeTask
+struct GlShape : GlDrawable, Task
 {
     void destroy(GlRenderer& renderer) override {}
-    void updateGeometry() override;
+    void run(unsigned tid) override;
 
+    const RenderShape* rshape;
     float multiplier = 1.0f;
+    RenderUpdateFlag geometryFlags;
     struct {
         bool fill = false;
         bool stroke = false;
