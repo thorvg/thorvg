@@ -122,6 +122,7 @@ struct WgShape : WgPaint, Task
     void run(unsigned tid) override;
     void reset();
     void release(WgContext& context) override;
+    bool clippedBounds(RenderRegion& bounds) const;
 
     RenderRegion region() override
     {
@@ -148,6 +149,7 @@ struct WgImage : WgPaint
     void release(WgTextureMgr& textures, WgContext& context);
     void reset();
     void release(WgContext& context) override;
+    bool clippedBounds(RenderRegion& bounds) const;
 
     // TODO: return an elaborate bbox
     RenderRegion region() override { return viewport; }

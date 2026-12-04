@@ -20,22 +20,20 @@
  * SOFTWARE.
  */
 
-#ifndef _TVG_WG_STENCIL_BATCH_H_
-#define _TVG_WG_STENCIL_BATCH_H_
+#ifndef _TVG_WG_BATCHER_H_
+#define _TVG_WG_BATCHER_H_
 
+#include "tvgGpuCommon.h"
 #include "tvgWgRenderTask.h"
 
-struct WgStencilBatch
+struct WgBatcher
 {
-    bool draw(WgSceneTask* sceneTask, WgShape* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList);
+    void clear() { mScheduler.reset(); }
+    void addShape(WgSceneTask* sceneTask, WgShape* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList);
+    void addImage(WgSceneTask* sceneTask, WgImage* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList);
 
-    WgSceneTask* sceneTask{};
-    WgRenderTask* task{};
-    WgShape* first{};
-    Array<RenderRegion> bounds;
-    RenderRegion viewport{};
-    FillRule fillRule{};
-    bool ySorted{};
+private:
+    GpuBatchScheduler mScheduler;
 };
 
-#endif  // _TVG_WG_STENCIL_BATCH_H_
+#endif

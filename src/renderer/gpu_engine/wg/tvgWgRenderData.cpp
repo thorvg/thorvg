@@ -22,6 +22,7 @@
  */
 
 #include <cassert>
+#include <cmath>
 #include <algorithm>
 #include "tvgCommon.h"
 #include "tvgMath.h"
@@ -223,12 +224,32 @@ void WgShape::reset()
     bbox.init();
 }
 
+static bool _clipBounds(const BBox& bbox, const RenderRegion& viewport, RenderRegion& bounds)
+{
+    if (viewport.invalid()) return false;
+    if (!std::isfinite(bbox.min.x) || !std::isfinite(bbox.min.y) || !std::isfinite(bbox.max.x) || !std::isfinite(bbox.max.y)) return false;
+
+    const auto minX = tvg::clamp(static_cast<double>(bbox.min.x), static_cast<double>(viewport.xMin), static_cast<double>(viewport.xMax));
+    const auto minY = tvg::clamp(static_cast<double>(bbox.min.y), static_cast<double>(viewport.yMin), static_cast<double>(viewport.yMax));
+    const auto maxX = tvg::clamp(static_cast<double>(bbox.max.x), static_cast<double>(viewport.xMin), static_cast<double>(viewport.xMax));
+    const auto maxY = tvg::clamp(static_cast<double>(bbox.max.y), static_cast<double>(viewport.yMin), static_cast<double>(viewport.yMax));
+    if (maxX <= minX || maxY <= minY) return false;
+
+    bounds = {static_cast<int32_t>(std::floor(minX)), static_cast<int32_t>(std::floor(minY)), static_cast<int32_t>(std::ceil(maxX)), static_cast<int32_t>(std::ceil(maxY))};
+    return true;
+}
+
 void WgShape::release(WgContext& context)
 {
     reset();
     stroke.setting.release(context);
     shape.setting.release(context);
-};
+}
+
+bool WgShape::clippedBounds(RenderRegion& bounds) const
+{
+    return _clipBounds(bbox, viewport, bounds);
+}
 
 //***********************************************************************
 // WgImage
@@ -268,6 +289,18 @@ void WgImage::release(WgContext& context)
     clips.clear();
     setting.release(context);
     reset();
+}
+
+bool WgImage::clippedBounds(RenderRegion& bounds) const
+{
+    if (mesh.vbuffer.empty()) return false;
+
+    BBox bbox = {mesh.vbuffer[0], mesh.vbuffer[0]};
+    for (uint32_t i = 1; i < mesh.vbuffer.count; ++i) {
+        bbox.min = tvg::min(bbox.min, mesh.vbuffer[i]);
+        bbox.max = tvg::max(bbox.max, mesh.vbuffer[i]);
+    }
+    return _clipBounds(bbox, viewport, bounds);
 }
 
 //***********************************************************************

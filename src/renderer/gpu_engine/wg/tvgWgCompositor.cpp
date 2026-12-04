@@ -392,7 +392,6 @@ void WgCompositor::requestImage(WgImage* image)
 void WgCompositor::requestSolidBatch(const Array<WgShape*>& renderShapes, WgSolidBatchRange& range)
 {
     stageBufferGeometry.appendSolidBatch(renderShapes, stageBufferSolidColor, range);
-    range.viewport = renderShapes[0]->viewport;
 }
 
 void WgCompositor::requestImageBatch(const Array<WgImage*>& renderImages, WgImageBatchRange& range)
@@ -400,13 +399,11 @@ void WgCompositor::requestImageBatch(const Array<WgImage*>& renderImages, WgImag
     stageBufferGeometry.appendImageBatch(renderImages, range);
     auto image = renderImages[0];
     image->setting.bindGroupIdx = stageBufferPaint.append(image->setting.settings);
-    range.viewport = image->viewport;
 }
 
 void WgCompositor::requestStencilBatch(const Array<WgShape*>& renderShapes, WgStencilBatchRange& range)
 {
     stageBufferGeometry.appendStencilBatch(renderShapes, range);
-    range.viewport = renderShapes[0]->viewport;
     range.fillRule = renderShapes[0]->fillRule;
     range.solidOnly = true;
 

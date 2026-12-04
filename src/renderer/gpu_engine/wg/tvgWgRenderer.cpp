@@ -335,8 +335,7 @@ bool WgRenderer::preRender()
 {
     if (mContext.invalid()) return false;
 
-    mSolidBatch = {};
-    mStencilBatch = {};
+    mBatcher.clear();
     mCompositor.reset(mContext);
 
     assert(mRenderTargetStack.count == 0);
@@ -360,28 +359,14 @@ bool WgRenderer::preRender()
 
 bool WgRenderer::renderShape(RenderData data)
 {
-    auto rdata = (WgShape*)data;
-    WgSceneTask* sceneTask = mSceneTaskStack.last();
-
-    if (mSolidBatch.draw(sceneTask, rdata, mBlendMethod, mRenderTaskList)) return true;
-    if (mStencilBatch.draw(sceneTask, rdata, mBlendMethod, mRenderTaskList)) return true;
-
-    WgPaintTask* paintTask = new WgPaintTask(rdata, mBlendMethod);
-    sceneTask->children.push(paintTask);
-    mRenderTaskList.push(paintTask);
+    mBatcher.addShape(mSceneTaskStack.last(), static_cast<WgShape*>(data), mBlendMethod, mRenderTaskList);
     return true;
 }
 
 
 bool WgRenderer::renderImage(RenderData data)
 {
-    auto rdata = (WgImage*)data;
-    WgSceneTask* sceneTask = mSceneTaskStack.last();
-    if (mSolidBatch.draw(sceneTask, rdata, mBlendMethod, mRenderTaskList)) return true;
-
-    WgPaintTask* paintTask = new WgPaintTask(rdata, mBlendMethod);
-    sceneTask->children.push(paintTask);
-    mRenderTaskList.push(paintTask);
+    mBatcher.addImage(mSceneTaskStack.last(), static_cast<WgImage*>(data), mBlendMethod, mRenderTaskList);
     return true;
 }
 

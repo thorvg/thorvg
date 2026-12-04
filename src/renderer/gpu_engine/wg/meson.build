@@ -1,4 +1,5 @@
 source_file = [
+    'tvgWgBatcher.h',
     'tvgWgBindGroups.h',
     'tvgWgCommon.h',
     'tvgWgCompositor.h',
@@ -10,10 +11,9 @@ source_file = [
     'tvgWgRenderTask.h',
     'tvgWgShaderSrc.h',
     'tvgWgShaderTypes.h',
-    'tvgWgSolidBatch.h',
-    'tvgWgStencilBatch.h',
     'tvgWgTextureMgr.h',
     'tvgWgTessellator.h',
+    'tvgWgBatcher.cpp',
     'tvgWgBindGroups.cpp',
     'tvgWgCommon.cpp',
     'tvgWgCompositor.cpp',
@@ -25,8 +25,6 @@ source_file = [
     'tvgWgRenderTask.cpp',
     'tvgWgShaderSrc.cpp',
     'tvgWgShaderTypes.cpp',
-    'tvgWgSolidBatch.cpp',
-    'tvgWgStencilBatch.cpp',
     'tvgWgTextureMgr.cpp',
     'tvgWgTessellator.cpp'
 ]
