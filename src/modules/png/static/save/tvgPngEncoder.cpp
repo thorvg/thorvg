@@ -31,6 +31,7 @@ constexpr uint32_t WINDOW_MASK = WINDOW_SIZE - 1;
 constexpr uint32_t HASH_BITS = 15;
 constexpr uint32_t MIN_MATCH = 3;
 constexpr uint32_t MAX_MATCH = 258;
+constexpr uint32_t MAX_STORED = 65535;
 constexpr uint32_t IDAT_SIZE = 65536;
 
 constexpr uint16_t LEN_BASE[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
@@ -151,7 +152,7 @@ static uint32_t _hash(const uint8_t* p)
 }
 
 // Compresses with a greedy LZ77 and the fixed Huffman codes as a single deflate block.
-static bool _compress(BitWriter& bw, const uint8_t* src, size_t size)
+static bool _compress(BitWriter& bw, const uint8_t* src, size_t size, uint32_t quality)
 {
     // head[]: the latest position (+1) of a hash, prev[]: the previous position (+1) with the same hash
     auto table = tvg::calloc<uint32_t>((1u << HASH_BITS) + WINDOW_SIZE, sizeof(uint32_t));
@@ -159,7 +160,7 @@ static bool _compress(BitWriter& bw, const uint8_t* src, size_t size)
     auto head = table;
     auto prev = table + (1u << HASH_BITS);
 
-    const uint32_t maxChain = 64;
+    const uint32_t maxChain = (quality < 50) ? 8 : 64;
 
     auto insert = [&](size_t i) {
         if (i + MIN_MATCH > size) return;
@@ -211,6 +212,22 @@ static bool _compress(BitWriter& bw, const uint8_t* src, size_t size)
 
     tvg::free(table);
     return true;
+}
+
+// Stores the data without compression.
+static void _store(BitWriter& bw, const uint8_t* src, size_t size)
+{
+    do {
+        auto len = size < MAX_STORED ? static_cast<uint32_t>(size) : MAX_STORED;
+        size -= len;
+        bw.put(size == 0 ? 1 : 0, 1);
+        bw.flush();
+        bw.put(len, 16);
+        bw.put(~len & 0xffff, 16);
+        memcpy(bw.buf + bw.pos, src, len);
+        bw.pos += len;
+        src += len;
+    } while (size > 0);
 }
 
 /************************************************************************/
@@ -283,7 +300,7 @@ static bool _chunk(FILE* f, const Crc32& crc, const char* type, const uint8_t* d
 /* External Class Implementation                                        */
 /************************************************************************/
 
-bool pngEncode(const char* filename, const uint32_t* pixels, uint32_t w, uint32_t h, ColorSpace cs)
+bool pngEncode(const char* filename, const uint32_t* pixels, uint32_t w, uint32_t h, ColorSpace cs, uint32_t quality)
 {
     // Is there any transparency?
     auto opaque = true;
@@ -327,25 +344,30 @@ bool pngEncode(const char* filename, const uint32_t* pixels, uint32_t w, uint32_
         }
 
         auto dst = raw + y * (stride + 1);
-        uint8_t type = 0;
-        auto cost = _filter(0, cur, prev, best, stride, bpp);
-        for (uint8_t t = 1; t <= 4; ++t) {
-            auto c = _filter(t, cur, prev, trial, stride, bpp);
-            if (c < cost) {
-                cost = c;
-                type = t;
-                std::swap(best, trial);
+        if (quality == 0) {
+            dst[0] = 0;
+            memcpy(dst + 1, cur, stride);
+        } else {
+            uint8_t type = 0;
+            auto cost = _filter(0, cur, prev, best, stride, bpp);
+            for (uint8_t t = 1; t <= 4; ++t) {
+                auto c = _filter(t, cur, prev, trial, stride, bpp);
+                if (c < cost) {
+                    cost = c;
+                    type = t;
+                    std::swap(best, trial);
+                }
             }
+            dst[0] = type;
+            memcpy(dst + 1, best, stride);
+            std::swap(prev, cur);
         }
-        dst[0] = type;
-        memcpy(dst + 1, best, stride);
-        std::swap(prev, cur);
     }
     tvg::free(lines);
 
     // Zlib stream: a header, a deflate stream, an adler32 checksum.
     // The upper bound of the deflate stream: a literal costs 9 bits at most while a match never costs more than the literals it replaces.
-    auto cap = rawSize + (rawSize >> 3) + 32;
+    auto cap = rawSize + (rawSize >> 3) + 5 * (rawSize / MAX_STORED + 1) + 32;
     auto zlib = tvg::malloc<uint8_t>(cap);
     if (!zlib) {
         tvg::free(raw);
@@ -356,7 +378,9 @@ bool pngEncode(const char* filename, const uint32_t* pixels, uint32_t w, uint32_
     bw.buf = zlib;
     bw.put(0x78, 8);  // CMF: deflate, 32K window
     bw.put(0x01, 8);  // FLG: no dictionary, the fastest algorithm, the check bits
-    auto ok = _compress(bw, raw, rawSize);
+    auto ok = true;
+    if (quality == 0) _store(bw, raw, rawSize);
+    else ok = _compress(bw, raw, rawSize, quality);
 
     if (ok) {
         _be32(bw.buf + bw.pos, _adler32(raw, rawSize));

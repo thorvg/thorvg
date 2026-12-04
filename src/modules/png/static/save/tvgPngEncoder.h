@@ -33,10 +33,11 @@
  * @param[in] w        The image width in pixels.
  * @param[in] h        The image height in pixels.
  * @param[in] cs       The channel order of the non-premultiplied @p pixels, either ColorSpace::ABGR8888S or ColorSpace::ARGB8888S.
+ * @param[in] quality  The compression level in [0, 100]. @c 0 stores the data uncompressed for the fastest encoding.
  *
  * The image is written as an 8bit RGB image if it is fully opaque, otherwise as an 8bit RGBA image.
  * The image must not be empty and its raw data (@p w * @p h * 4 + @p h bytes) must not exceed 2^31 - 1 bytes.
  */
-bool pngEncode(const char* filename, const uint32_t* pixels, uint32_t w, uint32_t h, ColorSpace cs);
+bool pngEncode(const char* filename, const uint32_t* pixels, uint32_t w, uint32_t h, ColorSpace cs, uint32_t quality);
 
 #endif  //_TVG_PNG_ENCODER_H_
