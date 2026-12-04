@@ -28,6 +28,8 @@
 #include "tvgGlRenderTarget.h"
 #include "tvgGlStateCache.h"
 
+struct GlStageBuffer;
+
 struct GlVertexLayout
 {
     uint32_t index;
@@ -76,6 +78,7 @@ struct GlRenderTask
         program(program), blendMethod(blendMethod) {}
 
     virtual ~GlRenderTask() = default;
+    virtual void stage(GlStageBuffer&) {}
     virtual void run(GlStateCache& state);
 
     void addVertexLayout(const GlVertexLayout& layout);
@@ -106,6 +109,25 @@ struct GlRenderTask
     bool useVertexColor = false;
     bool useDrawArrays = false;
     BlendMethod blendMethod = BlendMethod::Normal;
+};
+
+struct GlSolidBatchTask : GlRenderTask
+{
+    struct Item
+    {
+        const GlGeometry* geometry;
+        RenderColor color;
+    };
+
+    GlSolidBatchTask(GlProgram* program, BlendMethod blendMethod) :
+        GlRenderTask(program, blendMethod) {}
+
+    void stage(GlStageBuffer& gpuBuffer) override;
+
+    Array<Item> items;
+    GLuint texId = 0;
+    uint8_t opacity = 0;
+    bool isImage = false;
 };
 
 struct GlStencilCoverTask : GlRenderTask

@@ -119,7 +119,7 @@ void GlRenderer::clearDisposes()
 
     for (auto& p : mRenderPassStack) delete (p);
     mRenderPassStack.clear();
-    mSolidBatch.clear();
+    mBatcher.clear();
     mStencilCoverBatch.clear();
 }
 
@@ -331,11 +331,9 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
     auto stencilMode = shape.geometry.stencilMode(flag);
 
     if (!stroke && _nativeBlend(mBlendMethod) && stencilMode == GlStencilMode::None && shape.clips.empty()) {
-        mSolidBatch.draw(*this, shape, c, depth, viewRegion, viewportRegion(vp, viewBounds));
+        mBatcher.addSolid(currentPass(), mPrograms[RT_Color], mBlendMethod, shape, c, depth, viewRegion, viewportRegion(vp, viewBounds));
         return;
     }
-
-    if (!shape.clips.empty()) mSolidBatch.clear();
 
     GlRenderTarget* dstCopyFbo = nullptr;
     auto task = createPrimitiveTask(RT_Color, BlendSource::Solid, viewRegion, dstCopyFbo);
@@ -585,7 +583,7 @@ void GlRenderer::endBlendingCompose(GlRenderTask* stencilTask)
     auto blendPass = mRenderPassStack.pick();
     blendPass->setDrawDepth(currentPass()->nextDrawDepth());
 
-    auto composeTask = blendPass->endRenderPass<GlComposeTask>(nullptr, currentPass()->getFboId());
+    auto composeTask = blendPass->endRenderPass<GlComposeTask>(nullptr, currentPass()->getFboId(), mGpuBuffer);
 
     const auto& vp = blendPass->getViewport();
     if (mBlendPool.count < 2) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
@@ -832,12 +830,12 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
             default: break;
         }
         if (program && !selfPass->isEmpty() && !maskPass->isEmpty()) {
-            auto prev_task = maskPass->endRenderPass<GlComposeTask>(nullptr, currentPass()->getFboId());
+            auto prev_task = maskPass->endRenderPass<GlComposeTask>(nullptr, currentPass()->getFboId(), mGpuBuffer);
             prev_task->setDrawDepth(currentPass()->nextDrawDepth());
             prev_task->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
             prev_task->setViewport(glCmp->bbox);
 
-            auto composeTask = selfPass->endRenderPass<GlDrawBlitTask>(program, currentPass()->getFboId());
+            auto composeTask = selfPass->endRenderPass<GlDrawBlitTask>(program, currentPass()->getFboId(), mGpuBuffer);
             composeTask->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
             composeTask->prevTask = prev_task;
 
@@ -865,7 +863,7 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
             uint32_t info[4] = {cmp->opacity, 0, 0, 0};
 
             auto program = getBlendProgram(glCmp->blendMethod, BlendSource::Scene);
-            auto task = renderPass->endRenderPass<GlSceneBlendTask>(program, currentPass()->getFboId());
+            auto task = renderPass->endRenderPass<GlSceneBlendTask>(program, currentPass()->getFboId(), mGpuBuffer);
             task->srcFbo = currentPass()->fbo;
             task->dstCopyFbo = dstCopyFbo;
             task->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
@@ -893,7 +891,7 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
     } else {
         auto renderPass = mRenderPassStack.pick();
         if (!renderPass->isEmpty()) {
-            auto task = renderPass->endRenderPass<GlDrawBlitTask>(mPrograms[RT_Image], currentPass()->getFboId());
+            auto task = renderPass->endRenderPass<GlDrawBlitTask>(mPrograms[RT_Image], currentPass()->getFboId(), mGpuBuffer);
             task->blendMethod = glCmp->blendMethod;
             task->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
             prepareCmpTask(task, glCmp->bbox, renderPass->getFboWidth(), renderPass->getFboHeight());
@@ -994,7 +992,7 @@ bool GlRenderer::sync()
     mStateCache.enable(GL_DEPTH_TEST);
     mStateCache.depthFunc(GL_GREATER);
 
-    auto task = mRenderPassStack.first()->endRenderPass<GlBlitTask>(mPrograms[RT_Blit], mTargetFboId);
+    auto task = mRenderPassStack.first()->endRenderPass<GlBlitTask>(mPrograms[RT_Blit], mTargetFboId, mGpuBuffer);
 
     prepareBlitTask(task);
 
@@ -1183,8 +1181,10 @@ bool GlRenderer::renderImage(void* data)
 
     auto nativeBlend = _nativeBlend(mBlendMethod);
     if (currentPass()->fbo == &mRootTarget && nativeBlend && image->clips.empty() && image->geometry.viewport == vp) {
-        auto viewRegion = viewportRegion(vp, bbox);
-        mSolidBatch.draw(*this, *image, drawDepth, viewRegion, viewRegion);
+        auto imgBounds = image->geometry.bounds();
+        imgBounds.intersect(bbox);
+        if (imgBounds.invalid()) return true;
+        mBatcher.addImage(currentPass(), mPrograms[RT_Image], mBlendMethod, *image, drawDepth, viewportRegion(vp, imgBounds), viewportRegion(vp, bbox));
         return true;
     }
 

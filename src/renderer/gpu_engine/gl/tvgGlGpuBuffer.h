@@ -51,6 +51,7 @@ struct GlStageBuffer
     void unbind(GlStateCache& state);
     GLuint getBufferId() { return mGpuBuffer.getBufferId(); }
     GLuint getAuxBufferId() { return mGpuAuxBuffer.getBufferId(); }
+    uint32_t reserveVertex(uint32_t size, void** dst) { return reserve(mStageBuffer, size, dst); }
     uint32_t reserveAux(uint32_t size, void** dst) { return reserve(mAuxBuffer, size, dst); }
     uint32_t reserveIndex(uint32_t size, void** dst) { return reserve(mIndexBuffer, size, dst); }
 

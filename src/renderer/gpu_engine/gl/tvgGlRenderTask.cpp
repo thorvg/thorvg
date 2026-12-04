@@ -21,6 +21,7 @@
  */
 
 #include "tvgGlRenderTask.h"
+#include "tvgGlGpuBuffer.h"
 #include "tvgGlRenderPass.h"
 
 #if !defined(THORVG_GL_TARGET_GL)
@@ -147,6 +148,81 @@ void GlRenderTask::setViewport(const RenderRegion &viewport)
     this->viewport.yMax = std::max(viewport.yMin, viewport.yMax);
 }
 
+void GlSolidBatchTask::stage(GlStageBuffer& gpuBuffer)
+{
+    if (items.empty()) return;
+
+    if (isImage) {
+        addBindResource(GlBindingResource{
+            1,
+            GlShaderUniformBlock::ColorInfo,
+            gpuBuffer.getBufferId(),
+            gpuBuffer.getImageOpacityOffset(opacity),
+            sizeof(GlImageOpacityBlock),
+        });
+        addBindResource(GlBindingResource{0, texId, GlShaderUniform::Texture});
+    }
+
+    if (items.count == 1) {
+        items[0].geometry->draw(this, &gpuBuffer, isImage ? RenderUpdateFlag::Image : RenderUpdateFlag::Color);
+        if (!isImage) {
+            const auto& c = items[0].color;
+            setVertexColor(c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f);
+        }
+        items.clear();
+        return;
+    }
+
+    uint32_t totalPoints = 0;
+    uint32_t totalIndices = 0;
+    for (auto& item : items) {
+        const auto& fill = item.geometry->fill;
+        totalPoints += fill.vertex.count;
+        totalIndices += fill.index.count;
+    }
+
+    Point* vDst = nullptr;
+    auto vertexOffset = gpuBuffer.reserveVertex(totalPoints * sizeof(Point), reinterpret_cast<void**>(&vDst));
+    uint32_t* iDst = nullptr;
+    auto indexOffset = gpuBuffer.reserveIndex(totalIndices * sizeof(uint32_t), reinterpret_cast<void**>(&iDst));
+    tvg::RGBA* cDst = nullptr;
+    uint32_t colorOffset = 0;
+    if (!isImage) {
+        colorOffset = gpuBuffer.reserveAux(totalPoints * sizeof(tvg::RGBA), reinterpret_cast<void**>(&cDst));
+    }
+
+    uint32_t baseVertex = 0;
+    for (auto& item : items) {
+        const auto& fill = item.geometry->fill;
+        if (fill.vertex.count > 0) {
+            memcpy(vDst, fill.vertex.data, fill.vertex.count * sizeof(Point));
+            vDst += fill.vertex.count;
+        }
+        for (uint32_t i = 0; i < fill.index.count; ++i) {
+            iDst[i] = fill.index[i] + baseVertex;
+        }
+        iDst += fill.index.count;
+        if (isImage) {
+            baseVertex += fill.vertex.count / 2;
+        } else {
+            for (uint32_t i = 0; i < fill.vertex.count; ++i) {
+                cDst[i] = {item.color.r, item.color.g, item.color.b, item.color.a};
+            }
+            cDst += fill.vertex.count;
+            baseVertex += fill.vertex.count;
+        }
+    }
+
+    if (isImage) {
+        addVertexLayout(GlVertexLayout{0, 2, 2 * sizeof(Point), vertexOffset, GL_FLOAT, GL_FALSE, gpuBuffer.getBufferId()});
+        addVertexLayout(GlVertexLayout{1, 2, 2 * sizeof(Point), vertexOffset + sizeof(Point), GL_FLOAT, GL_FALSE, gpuBuffer.getBufferId()});
+    } else {
+        addVertexLayout(GlVertexLayout{0, 2, sizeof(Point), vertexOffset, GL_FLOAT, GL_FALSE, gpuBuffer.getBufferId()});
+        addVertexLayout(GlVertexLayout{1, 4, sizeof(tvg::RGBA), colorOffset, GL_UNSIGNED_BYTE, GL_TRUE, gpuBuffer.getAuxBufferId()});
+    }
+    setDrawRange(indexOffset, totalIndices);
+    items.clear();
+}
 
 /************************************************************************/
 /* GlStencilCoverTask Class Implementation                              */
