@@ -405,6 +405,14 @@ $meson setup builddir -Dloaders="lottie, ..." -Dextra="lottie_exp, ..."
 <br />
 
 ## In Practice
+
+### Blender
+[Blender](https://www.blender.org/) is an open-source 3D creation suite that integrates ThorVG to import and render SVG assets in its user interface.
+
+<p align="center">
+  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_blender.png">
+</p>
+
 ### Camtasia
 [Camtasia](https://www.techsmith.com/camtasia/) adopted ThorVG for Lottie rendering, enabling customizable animations and dynamic color adjustments.
 
@@ -417,13 +425,6 @@ $meson setup builddir -Dloaders="lottie, ..." -Dextra="lottie_exp, ..."
 
 <p align="center">
   <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_canvaios.png">
-</p>
-
-### dotLottie
-[dotLottie](https://dotlottie.io/) is an open-source format for packaging Lottie animations and assets. Its player uses ThorVG for efficient rendering.
-
-<p align="center">
-  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_dotlottie.png">
 </p>
 
 ### Espressif
