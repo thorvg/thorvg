@@ -2972,6 +2972,7 @@ TVG_API Tvg_Saver tvg_saver_new(void);
  * @retval TVG_RESULT_UNKNOWN An empty paint is to be saved.
  *
  * @note Saving can be asynchronous if the assigned thread number is greater than zero. To guarantee the saving is done, call tvg_saver_sync() afterwards.
+ * @note For PNG, the @p quality parameter controls compression effort. A value of @c 0 disables compression, and @c 100 uses the maximum compression effort.
  * @see tvg_saver_sync()
  */
 TVG_API Tvg_Result tvg_saver_save_paint(Tvg_Saver saver, Tvg_Paint paint, const char* path, uint32_t quality);

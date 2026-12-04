@@ -32,7 +32,7 @@
 
 void PngSaver::run(TVG_UNUSED unsigned tid)
 {
-    if (!pngEncode(path, buffer, size[0], size[1], cs)) TVGERR("PNG_SAVER", "Failed png encoding");
+    if (!pngEncode(path, buffer, size[0], size[1], cs, quality)) TVGERR("PNG_SAVER", "Failed png encoding");
 }
 
 Result PngSaver::rasterize(SwCanvas* canvas, Paint* paint, Paint* bg)
@@ -95,7 +95,7 @@ bool PngSaver::close()
     return true;
 }
 
-Result PngSaver::save(Paint* paint, Paint* bg, const char* filename, TVG_UNUSED uint32_t quality)
+Result PngSaver::save(Paint* paint, Paint* bg, const char* filename, uint32_t quality)
 {
     // preserve cs for avoding any bitmap data conversion
     auto cs = BitmapLoader::cs.load();
@@ -111,6 +111,7 @@ Result PngSaver::save(Paint* paint, Paint* bg, const char* filename, TVG_UNUSED 
     Paint::rel(paint);
 
     this->path = duplicate(filename);
+    this->quality = quality;
 
     TaskScheduler::request(this);
 

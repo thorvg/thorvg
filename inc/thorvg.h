@@ -2901,6 +2901,7 @@ struct TVG_API Saver
      * @retval Result::Unknown In case an empty paint is to be saved.
      *
      * @note Saving can be asynchronous if the assigned thread number is greater than zero. To guarantee the saving is done, call sync() afterwards.
+     * @note For PNG, the @p quality parameter controls compression effort. A value of @c 0 disables compression, and @c 100 uses the maximum compression effort.
      * @see Saver::sync()
      *
      * @since 0.5
