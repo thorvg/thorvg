@@ -13,7 +13,6 @@ source_file = [
    'tvgGlShader.h',
    'tvgGlShaderSrc.h',
    'tvgGlStateCache.h',
-   'tvgGlStencilCoverBatch.h',
    'tvgGl.cpp',
    'tvgGlBatcher.cpp',
    'tvgGlEffect.cpp',
@@ -28,7 +27,6 @@ source_file = [
    'tvgGlShader.cpp',
    'tvgGlShaderSrc.cpp',
    'tvgGlStateCache.cpp',
-   'tvgGlStencilCoverBatch.cpp',
    'tvgGlTessellator.cpp',
    'tvgGlTessellator.h',
 ]

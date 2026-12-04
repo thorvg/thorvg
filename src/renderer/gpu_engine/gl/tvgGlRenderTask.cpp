@@ -228,20 +228,161 @@ void GlSolidBatchTask::stage(GlStageBuffer& gpuBuffer)
 /* GlStencilCoverTask Class Implementation                              */
 /************************************************************************/
 
-GlStencilCoverTask::GlStencilCoverTask(GlRenderTask* stencil, GlRenderTask* cover, GlStencilMode mode) :
-    GlRenderTask(nullptr), stencilMode(mode)
+static constexpr uint32_t COVER_VERTEX_COUNT = 6;
+
+struct StencilCoverVertex
 {
-    stencilTasks.push(stencil);
-    coverTasks.push(cover);
+    float x, y;
+    tvg::RGBA color;
+};
+
+static void writeStencilCoverSolidQuad(StencilCoverVertex* out, const RenderRegion& bbox, const RenderColor& color)
+{
+    tvg::RGBA rgba = {color.r, color.g, color.b, color.a};
+    out[0] = {float(bbox.xMin), float(bbox.yMin), rgba};
+    out[1] = {float(bbox.xMin), float(bbox.yMax), rgba};
+    out[2] = {float(bbox.xMax), float(bbox.yMin), rgba};
+    out[3] = {float(bbox.xMax), float(bbox.yMin), rgba};
+    out[4] = {float(bbox.xMin), float(bbox.yMax), rgba};
+    out[5] = {float(bbox.xMax), float(bbox.yMax), rgba};
 }
 
+static void addStencilCoverPositionLayout(GlRenderTask* task, GlStageBuffer* gpuBuffer, const RenderRegion& bbox)
+{
+    float vertex[] = {
+        float(bbox.xMin), float(bbox.yMin),
+        float(bbox.xMin), float(bbox.yMax),
+        float(bbox.xMax), float(bbox.yMin),
+        float(bbox.xMax), float(bbox.yMin),
+        float(bbox.xMin), float(bbox.yMax),
+        float(bbox.xMax), float(bbox.yMax)};
+    task->addVertexLayout(GlVertexLayout{0, 2, 2 * sizeof(float), gpuBuffer->pushAux(vertex, sizeof(vertex)), GL_FLOAT, GL_FALSE, gpuBuffer->getAuxBufferId()});
+}
+
+static void addStencilCoverSolidLayout(GlRenderTask* task, GlStageBuffer* gpuBuffer, const RenderRegion& bbox, const RenderColor& color)
+{
+    StencilCoverVertex vertex[COVER_VERTEX_COUNT];
+    writeStencilCoverSolidQuad(vertex, bbox, color);
+    auto vertexOffset = gpuBuffer->pushAux(vertex, sizeof(vertex));
+    auto auxBuffer = gpuBuffer->getAuxBufferId();
+    task->addVertexLayout(GlVertexLayout{0, 2, sizeof(StencilCoverVertex), vertexOffset, GL_FLOAT, GL_FALSE, auxBuffer});
+    task->addVertexLayout(GlVertexLayout{1, 4, sizeof(StencilCoverVertex), vertexOffset + 2 * sizeof(float), GL_UNSIGNED_BYTE, GL_TRUE, auxBuffer});
+}
 
 GlStencilCoverTask::~GlStencilCoverTask()
 {
+    for (auto& item : items)
+        delete (item.cover);
     for (auto& p : stencilTasks) delete (p);
     for (auto& p : coverTasks) delete (p);
+    items.clear();
     stencilTasks.clear();
     coverTasks.clear();
+}
+
+void GlStencilCoverTask::stage(GlStageBuffer& gpuBuffer)
+{
+    if (items.empty()) return;
+    stage(gpuBuffer, items.data, items.count);
+    items.clear();
+}
+
+void GlStencilCoverTask::stage(GlStageBuffer& gpuBuffer, Item* batch, uint32_t count)
+{
+    uint32_t i = 0;
+    while (i < count) {
+        const auto& first = batch[i];
+        uint32_t totalVerts = first.stencilBuffer->vertex.count;
+        uint32_t totalIndices = first.stencilBuffer->index.count;
+        auto mergedViewport = first.viewport;
+        auto depth = first.drawDepth;
+
+        uint32_t j = i + 1;
+        while (j < count && batch[j].viewBounds == first.viewBounds && batch[j].viewMatrix == first.viewMatrix) {
+            totalVerts += batch[j].stencilBuffer->vertex.count;
+            totalIndices += batch[j].stencilBuffer->index.count;
+            mergedViewport.add(batch[j].viewport);
+            depth = batch[j].drawDepth;
+            ++j;
+        }
+
+        Point* vDst = nullptr;
+        auto vOffset = gpuBuffer.reserveVertex(totalVerts * sizeof(Point), reinterpret_cast<void**>(&vDst));
+        uint32_t* iDst = nullptr;
+        auto iOffset = gpuBuffer.reserveIndex(totalIndices * sizeof(uint32_t), reinterpret_cast<void**>(&iDst));
+
+        uint32_t baseVertex = 0;
+        for (uint32_t k = i; k < j; ++k) {
+            const auto* buf = batch[k].stencilBuffer;
+            if (buf->vertex.count > 0) {
+                memcpy(vDst, buf->vertex.data, buf->vertex.count * sizeof(Point));
+                vDst += buf->vertex.count;
+            }
+            for (uint32_t m = 0; m < buf->index.count; ++m) {
+                iDst[m] = buf->index[m] + baseVertex;
+            }
+            iDst += buf->index.count;
+            baseVertex += buf->vertex.count;
+        }
+
+        auto sTask = new GlRenderTask(stencilProgram);
+        sTask->setViewMatrix(first.viewMatrix);
+        sTask->drawDepth = depth;
+        sTask->setViewport(mergedViewport);
+        sTask->addVertexLayout(GlVertexLayout{0, 2, sizeof(Point), vOffset, GL_FLOAT, GL_FALSE, gpuBuffer.getBufferId()});
+        sTask->setDrawRange(iOffset, totalIndices);
+        stencilTasks.push(sTask);
+        i = j;
+    }
+
+    i = 0;
+    while (i < count) {
+        if (batch[i].cover) {
+            auto cTask = batch[i].cover;
+            batch[i].cover = nullptr;
+            if (batch[i].hasColor) addStencilCoverSolidLayout(cTask, &gpuBuffer, batch[i].bbox, batch[i].color);
+            else addStencilCoverPositionLayout(cTask, &gpuBuffer, batch[i].bbox);
+            cTask->useDrawArrays = true;
+            cTask->arrayMode = GL_TRIANGLES;
+            cTask->arrayOffset = 0;
+            cTask->indexCnt = COVER_VERTEX_COUNT;
+            coverTasks.push(cTask);
+            ++i;
+            continue;
+        }
+
+        const auto& first = batch[i];
+        auto mergedViewport = first.viewport;
+        auto depth = first.drawDepth;
+        uint32_t j = i + 1;
+        while (j < count && !batch[j].cover && batch[j].viewBounds == first.viewBounds && batch[j].blendMethod == first.blendMethod && batch[j].viewMatrix == first.viewMatrix) {
+            mergedViewport.add(batch[j].viewport);
+            depth = batch[j].drawDepth;
+            ++j;
+        }
+
+        auto quadCount = j - i;
+        StencilCoverVertex* vDst = nullptr;
+        auto vOffset = gpuBuffer.reserveAux(quadCount * COVER_VERTEX_COUNT * sizeof(StencilCoverVertex), reinterpret_cast<void**>(&vDst));
+        for (uint32_t k = i; k < j; ++k) {
+            writeStencilCoverSolidQuad(vDst, batch[k].bbox, batch[k].color);
+            vDst += COVER_VERTEX_COUNT;
+        }
+
+        auto cTask = new GlRenderTask(colorProgram, first.blendMethod);
+        cTask->setViewMatrix(first.viewMatrix);
+        cTask->drawDepth = depth;
+        cTask->setViewport(mergedViewport);
+        auto auxId = gpuBuffer.getAuxBufferId();
+        cTask->addVertexLayout(GlVertexLayout{0, 2, sizeof(StencilCoverVertex), vOffset, GL_FLOAT, GL_FALSE, auxId});
+        cTask->addVertexLayout(GlVertexLayout{1, 4, sizeof(StencilCoverVertex), vOffset + 2 * sizeof(float), GL_UNSIGNED_BYTE, GL_TRUE, auxId});
+        cTask->useDrawArrays = true;
+        cTask->arrayMode = GL_TRIANGLES;
+        cTask->arrayOffset = 0;
+        cTask->indexCnt = quadCount * COVER_VERTEX_COUNT;
+        coverTasks.push(cTask);
+        i = j;
+    }
 }
 
 void GlStencilCoverTask::run(GlStateCache& state)

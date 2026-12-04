@@ -132,14 +132,34 @@ struct GlSolidBatchTask : GlRenderTask
 
 struct GlStencilCoverTask : GlRenderTask
 {
-    GlStencilCoverTask(GlRenderTask* stencil, GlRenderTask* cover, GlStencilMode mode);
+    struct Item
+    {
+        const GlGeometryBuffer* stencilBuffer;
+        GlRenderTask* cover;
+        Matrix viewMatrix;
+        RenderRegion bbox;
+        RenderRegion viewport;
+        RenderRegion viewBounds;
+        float drawDepth;
+        RenderColor color;
+        BlendMethod blendMethod;
+        bool hasColor;
+    };
+
+    GlStencilCoverTask(GlProgram* stencilProgram, GlProgram* colorProgram, GlStencilMode mode) :
+        GlRenderTask(nullptr), stencilProgram(stencilProgram), colorProgram(colorProgram), stencilMode(mode) {}
     ~GlStencilCoverTask();
 
+    void stage(GlStageBuffer& gpuBuffer) override;
+    void stage(GlStageBuffer& gpuBuffer, Item* batch, uint32_t count);
     void run(GlStateCache& state) override;
     void normalizeDrawDepth(int32_t maxDepth) override;
 
+    Array<Item> items;
     Array<GlRenderTask*> stencilTasks;
     Array<GlRenderTask*> coverTasks;
+    GlProgram* stencilProgram = nullptr;
+    GlProgram* colorProgram = nullptr;
     GlStencilMode stencilMode;
 };
 
