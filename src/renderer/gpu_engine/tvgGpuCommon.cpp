@@ -218,6 +218,19 @@ struct ThinPathTracker
     }
 };
 
+bool gpuSmallShape(const RenderShape& shape)
+{
+    auto& path = shape.path;
+    if (shape.strk) {
+        return path.pts.count <= 2 && path.cmds.count <= 3 && !shape.strk->dash.count && !shape.trimpath() && shape.strk->cap != StrokeCap::Round;
+    }
+    if (path.pts.count > 8 || path.cmds.count > 9) return false;
+    for (auto cmd : path.cmds) {
+        if (cmd == PathCommand::CubicTo) return false;
+    }
+    return true;
+}
+
 // Simplify in transformed space and optionally mirror the same decisions into a
 // local-coordinate path for stroke tessellation.
 GpuOptimizeResult gpuOptimize(const RenderShape& shape, const Matrix& matrix, RenderPath& out, RenderPath& stroke)

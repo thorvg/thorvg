@@ -36,6 +36,7 @@ enum class GpuOptimizeResult : uint8_t
     SkipFill
 };
 
+bool gpuSmallShape(const RenderShape& shape);
 GpuOptimizeResult gpuOptimize(const RenderShape& shape, const Matrix& matrix, RenderPath& fill, RenderPath& stroke);
 RenderRegion gpuTransformBounds(const RenderRegion& bounds, const Matrix& matrix);
 bool gpuEdgesCross(const Point& p0, const Point& p1, const Point& p2, const Point& p3);

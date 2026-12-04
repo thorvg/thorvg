@@ -21,7 +21,6 @@
  */
 
 #include <cassert>
-#include "tvgTaskScheduler.h"
 #include "tvgWgRenderer.h"
 
 /************************************************************************/
@@ -257,17 +256,17 @@ void WgRenderer::surfaceConfigure(RenderSurface& rsurface, WGPUSurface wsurface,
 
 RenderData WgRenderer::prepare(const RenderShape& rshape, RenderData data, const Matrix& transform, const Array<RenderData>& clips, uint8_t opacity, RenderUpdateFlag flags, bool clipper)
 {
-    auto shape = data ? (WgShape*)data : mPaintPool.shape();
-    if (!data) flags = RenderUpdateFlag::All;
-
-    // update geometry
-    if (flags & (RenderUpdateFlag::Transform | RenderUpdateFlag::Path | RenderUpdateFlag::Stroke)) shape->update(rshape, transform, flags);
-
-    // update transform
-    if (flags & RenderUpdateFlag::Transform) shape->transform = transform;
+    auto shape = static_cast<WgShape*>(data);
+    if (shape) {
+        shape->done();
+    } else {
+        shape = mPaintPool.shape();
+        shape->rshape = &rshape;
+        flags = RenderUpdateFlag::All;
+    }
 
     // update paint settings
-    shape->update(rshape, vport, shape->shape.setting.update(mSurface.cs, opacity), shape->stroke.setting.update(mSurface.cs, opacity), opacity);
+    shape->update(transform, vport, mSurface.cs, opacity);
 
     // shape
     if (shape->shape.setting.valid) {
@@ -288,7 +287,18 @@ RenderData WgRenderer::prepare(const RenderShape& rshape, RenderData data, const
         }
     }
 
-    if (flags & RenderUpdateFlag::Clip) shape->assign(clips);
+    shape->assign(clips);
+
+    if (flags & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Stroke)) {
+        shape->geometryFlags = flags;
+        if (gpuSmallShape(rshape)) shape->run(0);
+        else {
+            mPendingShapes.push(shape);
+            TaskScheduler::request(shape);
+        }
+    } else {
+        shape->updateOpacity();
+    }
 
     return shape;
 }
@@ -718,8 +728,10 @@ bool WgRenderer::preUpdate()
 
 bool WgRenderer::postUpdate()
 {
-    if (mContext.invalid()) return false;
-    return mTextures.flushPreprocess(mContext);
+    auto success = !mContext.invalid() && mTextures.flushPreprocess(mContext);
+    for (auto shape : mPendingShapes) shape->done();
+    mPendingShapes.clear();
+    return success;
 }
 
 
