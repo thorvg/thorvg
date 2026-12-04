@@ -24,6 +24,7 @@
 #define _TVG_GL_RENDERER_H_
 
 #include "tvgArray.h"
+#include "tvgGpuCommon.h"
 #include "tvgGlRenderTarget.h"
 #include "tvgGlRenderTask.h"
 #include "tvgGlGpuBuffer.h"
@@ -165,8 +166,7 @@ struct GlRenderer : RenderMethod
     Array<GlRenderTargetPool*> mBlendPool;
     Array<GlRenderPass*> mRenderPassStack;
     Array<GlCompositor*> mComposeStack;
-    GlSolidBatch mSolidBatch;
-    GlStencilCoverBatch mStencilCoverBatch;
+    GpuBatchScheduler mBatchScheduler;
 
     //Disposed resources. They should be released on synced call.
     struct {

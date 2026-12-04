@@ -28,6 +28,8 @@
 #include "tvgGlRenderTarget.h"
 #include "tvgGlStateCache.h"
 
+struct GlStageBuffer;
+
 struct GlVertexLayout
 {
     uint32_t index;
@@ -76,6 +78,7 @@ struct GlRenderTask
         program(program), blendMethod(blendMethod) {}
 
     virtual ~GlRenderTask() = default;
+    virtual void stage(GlStageBuffer&) {}
     virtual void run(GlStateCache& state);
 
     void addVertexLayout(const GlVertexLayout& layout);
@@ -110,14 +113,34 @@ struct GlRenderTask
 
 struct GlStencilCoverTask : GlRenderTask
 {
+    struct Item
+    {
+        const GlGeometryBuffer* stencilBuffer;
+        GlRenderTask* cover;
+        Matrix viewMatrix;
+        RenderRegion bbox;
+        RenderRegion viewport;
+        RenderRegion viewBounds;
+        float drawDepth;
+        RenderColor color;
+        BlendMethod blendMethod;
+        bool hasColor;
+    };
+
+    GlStencilCoverTask(GlProgram* stencilProgram, GlProgram* colorProgram, GlStencilMode mode) :
+        GlRenderTask(nullptr), stencilProgram(stencilProgram), colorProgram(colorProgram), stencilMode(mode) {}
     GlStencilCoverTask(GlRenderTask* stencil, GlRenderTask* cover, GlStencilMode mode);
     ~GlStencilCoverTask();
 
+    void stage(GlStageBuffer& gpuBuffer) override;
     void run(GlStateCache& state) override;
     void normalizeDrawDepth(int32_t maxDepth) override;
 
+    Array<Item> items;
     Array<GlRenderTask*> stencilTasks;
     Array<GlRenderTask*> coverTasks;
+    GlProgram* stencilProgram = nullptr;
+    GlProgram* colorProgram = nullptr;
     GlStencilMode stencilMode;
 };
 

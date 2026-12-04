@@ -33,46 +33,7 @@ struct GlRenderer;
 
 struct GlStencilCoverBatch
 {
-    // Short-lived state consumed by draw() after binding the cover resources.
-    struct Preparation
-    {
-        GlRenderTask* stencil = nullptr;
-        const GlGeometryBuffer* buffer = nullptr;
-        uint32_t* indices = nullptr;
-        RenderRegion bounds = {};
-        RenderRegion viewBounds = {};
-        GlStencilMode mode = GlStencilMode::None;
-        bool clipped = false;
-        bool merge = false;
-    };
-
-    void clear();
-    Preparation prepare(GlRenderer& renderer, GlRenderTask* cover, const GlShape& shape, RenderUpdateFlag flag, GlStencilMode mode, const RenderColor* color, const RenderRegion& viewBounds);
-    bool mergeable(const GlRenderPass* pass, GlStencilMode mode, bool clipped, const RenderRegion& bounds, const GlGeometryBuffer* stencilBuffer) const;
-    void draw(GlRenderPass* pass, GlRenderTask* cover, const Preparation& preparation);
-
-private:
-    void emitSingle(GlRenderPass* pass, GlRenderTask* stencil, GlRenderTask* cover, GlStencilMode mode, bool clipped, const RenderRegion& bounds, const RenderRegion& viewBounds, const GlGeometryBuffer* stencilBuffer);
-    void append(GlRenderTask* stencil, GlRenderTask* cover, const RenderRegion& bounds, const RenderRegion& viewBounds, const GlGeometryBuffer* stencilBuffer, uint32_t* stencilIndices);
-    void setStencilMergeTarget(GlRenderTask* stencil, const RenderRegion& viewBounds, const GlGeometryBuffer* stencilBuffer);
-    bool merge(GlRenderTask* stencil, const RenderRegion& viewBounds, const GlGeometryBuffer* stencilBuffer, uint32_t* stencilIndices);
-    bool mergeCover(GlRenderTask* cover, const RenderRegion& viewBounds);
-    bool intersects(const RenderRegion& bounds) const;
-    void addBounds(const RenderRegion& bounds);
-
-    GlRenderPass* pass = nullptr;
-    GlStencilCoverTask* task = nullptr;
-    GlRenderTask* stencilTask = nullptr;
-    GlStencilMode mode = GlStencilMode::None;
-    Array<RenderRegion> bounds = {};
-    RenderRegion stencilViewBounds = {};
-    RenderRegion coverViewBounds = {};
-    uint32_t vertexCount = 0;
-    uint32_t indexOffset = 0;
-    uint32_t indexCount = 0;
-    bool clipped = false;
-    bool ySorted = false;
-    bool open = false;
+    static void draw(GlRenderer& renderer, const GlShape& shape, RenderUpdateFlag flag, GlStencilMode mode, GlRenderTask* cover, const RenderColor* color, const Matrix& viewMatrix, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds);
 };
 
 #endif /* _TVG_GL_STENCIL_COVER_BATCH_H_ */

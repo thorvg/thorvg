@@ -22,20 +22,6 @@
 
 #include "tvgGlRenderer.h"
 
-// WebGL uses smaller batch caps to limit wasm memory. Native GL keeps larger caps
-// for fewer render tasks. BATCH_REGION_RESET_THRESHOLD only releases cached bounds.
-#ifdef __EMSCRIPTEN__
-    static constexpr uint32_t BATCH_REGION_MAX_COUNT = 256;
-    static constexpr uint32_t BATCH_REGION_RESET_THRESHOLD = 64;
-    static constexpr uint32_t BATCH_VERTEX_MAX_COUNT = 65536;
-    static constexpr uint32_t BATCH_INDEX_MAX_COUNT = 262144;
-#else
-    static constexpr uint32_t BATCH_REGION_MAX_COUNT = 512;
-    static constexpr uint32_t BATCH_REGION_RESET_THRESHOLD = 128;
-    static constexpr uint32_t BATCH_VERTEX_MAX_COUNT = 262144;
-    static constexpr uint32_t BATCH_INDEX_MAX_COUNT = 1048576;
-#endif
-
 static constexpr uint32_t COVER_VERTEX_COUNT = 6;
 
 struct StencilCoverVertex
@@ -43,6 +29,17 @@ struct StencilCoverVertex
     float x, y;
     tvg::RGBA color;
 };
+
+static void writeStencilCoverSolidQuad(StencilCoverVertex* out, const RenderRegion& bbox, const RenderColor& color)
+{
+    tvg::RGBA rgba = {color.r, color.g, color.b, color.a};
+    out[0] = {float(bbox.xMin), float(bbox.yMin), rgba};
+    out[1] = {float(bbox.xMin), float(bbox.yMax), rgba};
+    out[2] = {float(bbox.xMax), float(bbox.yMin), rgba};
+    out[3] = {float(bbox.xMax), float(bbox.yMin), rgba};
+    out[4] = {float(bbox.xMin), float(bbox.yMax), rgba};
+    out[5] = {float(bbox.xMax), float(bbox.yMax), rgba};
+}
 
 static void addStencilCoverPositionLayout(GlRenderTask* task, GlStageBuffer* gpuBuffer, const RenderRegion& bbox)
 {
@@ -58,280 +55,195 @@ static void addStencilCoverPositionLayout(GlRenderTask* task, GlStageBuffer* gpu
 
 static void addStencilCoverSolidLayout(GlRenderTask* task, GlStageBuffer* gpuBuffer, const RenderRegion& bbox, const RenderColor& color)
 {
-    StencilCoverVertex vertex[] = {
-        {float(bbox.xMin), float(bbox.yMin), color},
-        {float(bbox.xMin), float(bbox.yMax), color},
-        {float(bbox.xMax), float(bbox.yMin), color},
-        {float(bbox.xMax), float(bbox.yMin), color},
-        {float(bbox.xMin), float(bbox.yMax), color},
-        {float(bbox.xMax), float(bbox.yMax), color}};
+    StencilCoverVertex vertex[COVER_VERTEX_COUNT];
+    writeStencilCoverSolidQuad(vertex, bbox, color);
     auto vertexOffset = gpuBuffer->pushAux(vertex, sizeof(vertex));
     auto auxBuffer = gpuBuffer->getAuxBufferId();
     task->addVertexLayout(GlVertexLayout{0, 2, sizeof(StencilCoverVertex), vertexOffset, GL_FLOAT, GL_FALSE, auxBuffer});
     task->addVertexLayout(GlVertexLayout{1, 4, sizeof(StencilCoverVertex), vertexOffset + 2 * sizeof(float), GL_UNSIGNED_BYTE, GL_TRUE, auxBuffer});
 }
 
-static uint32_t* drawStencilGeometry(GlRenderTask* task, GlStageBuffer* gpuBuffer, const GlGeometryBuffer* buffer)
+static void drawStencilGeometry(GlRenderTask* task, GlStageBuffer* gpuBuffer, const GlGeometryBuffer* buffer)
 {
     auto vertexOffset = gpuBuffer->push(buffer->vertex.data, buffer->vertex.count * sizeof(Point));
-
-    uint32_t* indices = nullptr;
-    auto indexOffset = gpuBuffer->reserveIndex(buffer->index.count * sizeof(uint32_t), reinterpret_cast<void**>(&indices));
-    if (buffer->index.count > 0) memcpy(indices, buffer->index.data, buffer->index.count * sizeof(uint32_t));
-
+    auto indexOffset = gpuBuffer->pushIndex(buffer->index.data, buffer->index.count * sizeof(uint32_t));
     task->addVertexLayout(GlVertexLayout{0, 2, 2 * sizeof(float), vertexOffset, GL_FLOAT, GL_FALSE, gpuBuffer->getBufferId()});
     task->setDrawRange(indexOffset, buffer->index.count);
-    return indices;
 }
 
-static void buildIndices(uint32_t* out, const GlGeometryBuffer* src, uint32_t baseVertex)
+void GlStencilCoverTask::stage(GlStageBuffer& gpuBuffer)
 {
-    for (uint32_t i = 0; i < src->index.count; ++i) out[i] = src->index[i] + baseVertex;
-}
+    if (items.empty()) return;
 
-static bool solidCoverLayout(const Array<GlVertexLayout>& layouts)
-{
-    if (layouts.count != 2) return false;
+    uint32_t i = 0;
+    while (i < items.count) {
+        const auto& first = items[i];
+        uint32_t totalVerts = first.stencilBuffer->vertex.count;
+        uint32_t totalIndices = first.stencilBuffer->index.count;
+        auto mergedViewport = first.viewport;
+        auto depth = first.drawDepth;
 
-    const auto& position = layouts[0];
-    const auto& color = layouts[1];
-    if (position.index != 0 || position.size != 2 || position.type != GL_FLOAT || position.normalized != GL_FALSE) return false;
-    if (color.index != 1 || color.size != 4 || color.type != GL_UNSIGNED_BYTE || color.normalized != GL_TRUE) return false;
-    if (position.stride != color.stride) return false;
-    if (position.arrayBufferId == 0 || position.arrayBufferId != color.arrayBufferId) return false;
-    if (color.offset != position.offset + 2 * sizeof(float)) return false;
+        uint32_t j = i + 1;
+        while (j < items.count && items[j].viewBounds == first.viewBounds && items[j].viewMatrix == first.viewMatrix) {
+            totalVerts += items[j].stencilBuffer->vertex.count;
+            totalIndices += items[j].stencilBuffer->index.count;
+            mergedViewport.add(items[j].viewport);
+            depth = items[j].drawDepth;
+            ++j;
+        }
 
-    return true;
-}
+        Point* vDst = nullptr;
+        auto vOffset = gpuBuffer.reserveVertex(totalVerts * sizeof(Point), reinterpret_cast<void**>(&vDst));
+        uint32_t* iDst = nullptr;
+        auto iOffset = gpuBuffer.reserveIndex(totalIndices * sizeof(uint32_t), reinterpret_cast<void**>(&iDst));
 
-void GlStencilCoverBatch::clear()
-{
-    pass = nullptr;
-    task = nullptr;
-    stencilTask = nullptr;
-    mode = GlStencilMode::None;
-    if (bounds.reserved > BATCH_REGION_RESET_THRESHOLD) bounds.reset();
-    else bounds.clear();
-    stencilViewBounds = {};
-    coverViewBounds = {};
-    vertexCount = 0;
-    indexOffset = 0;
-    indexCount = 0;
-    clipped = false;
-    ySorted = false;
-    open = false;
-}
+        uint32_t baseVertex = 0;
+        for (uint32_t k = i; k < j; ++k) {
+            const auto* buf = items[k].stencilBuffer;
+            if (buf->vertex.count > 0) {
+                memcpy(vDst, buf->vertex.data, buf->vertex.count * sizeof(Point));
+                vDst += buf->vertex.count;
+            }
+            for (uint32_t m = 0; m < buf->index.count; ++m) {
+                iDst[m] = buf->index[m] + baseVertex;
+            }
+            iDst += buf->index.count;
+            baseVertex += buf->vertex.count;
+        }
 
-GlStencilCoverBatch::Preparation GlStencilCoverBatch::prepare(GlRenderer& renderer, GlRenderTask* cover, const GlShape& shape, RenderUpdateFlag flag, GlStencilMode mode, const RenderColor* color, const RenderRegion& viewBounds)
-{
-    Preparation result;
-    const auto& geometry = shape.geometry;
-    auto gpuBuffer = &renderer.mGpuBuffer;
-    result.mode = mode;
-    if (result.mode == GlStencilMode::None) {
-        geometry.draw(cover, gpuBuffer, flag);
-        return result;
+        auto sTask = new GlRenderTask(stencilProgram);
+        sTask->setViewMatrix(first.viewMatrix);
+        sTask->drawDepth = depth;
+        sTask->setViewport(mergedViewport);
+        sTask->addVertexLayout(GlVertexLayout{0, 2, sizeof(Point), vOffset, GL_FLOAT, GL_FALSE, gpuBuffer.getBufferId()});
+        sTask->setDrawRange(iOffset, totalIndices);
+        stencilTasks.push(sTask);
+        i = j;
     }
 
+    i = 0;
+    while (i < items.count) {
+        if (items[i].cover) {
+            auto cTask = items[i].cover;
+            items[i].cover = nullptr;
+            if (items[i].hasColor) addStencilCoverSolidLayout(cTask, &gpuBuffer, items[i].bbox, items[i].color);
+            else addStencilCoverPositionLayout(cTask, &gpuBuffer, items[i].bbox);
+            cTask->useDrawArrays = true;
+            cTask->arrayMode = GL_TRIANGLES;
+            cTask->arrayOffset = 0;
+            cTask->indexCnt = COVER_VERTEX_COUNT;
+            coverTasks.push(cTask);
+            ++i;
+            continue;
+        }
+
+        const auto& first = items[i];
+        auto mergedViewport = first.viewport;
+        auto depth = first.drawDepth;
+        uint32_t j = i + 1;
+        while (j < items.count && !items[j].cover && items[j].viewBounds == first.viewBounds && items[j].blendMethod == first.blendMethod && items[j].viewMatrix == first.viewMatrix) {
+            mergedViewport.add(items[j].viewport);
+            depth = items[j].drawDepth;
+            ++j;
+        }
+
+        auto quadCount = j - i;
+        StencilCoverVertex* vDst = nullptr;
+        auto vOffset = gpuBuffer.reserveAux(quadCount * COVER_VERTEX_COUNT * sizeof(StencilCoverVertex), reinterpret_cast<void**>(&vDst));
+        for (uint32_t k = i; k < j; ++k) {
+            writeStencilCoverSolidQuad(vDst, items[k].bbox, items[k].color);
+            vDst += COVER_VERTEX_COUNT;
+        }
+
+        auto cTask = new GlRenderTask(colorProgram, first.blendMethod);
+        cTask->setViewMatrix(first.viewMatrix);
+        cTask->drawDepth = depth;
+        cTask->setViewport(mergedViewport);
+        auto auxId = gpuBuffer.getAuxBufferId();
+        cTask->addVertexLayout(GlVertexLayout{0, 2, sizeof(StencilCoverVertex), vOffset, GL_FLOAT, GL_FALSE, auxId});
+        cTask->addVertexLayout(GlVertexLayout{1, 4, sizeof(StencilCoverVertex), vOffset + 2 * sizeof(float), GL_UNSIGNED_BYTE, GL_TRUE, auxId});
+        cTask->useDrawArrays = true;
+        cTask->arrayMode = GL_TRIANGLES;
+        cTask->arrayOffset = 0;
+        cTask->indexCnt = quadCount * COVER_VERTEX_COUNT;
+        coverTasks.push(cTask);
+        i = j;
+    }
+    items.clear();
+}
+
+void GlStencilCoverBatch::draw(GlRenderer& renderer, const GlShape& shape, RenderUpdateFlag flag, GlStencilMode mode, GlRenderTask* cover, const RenderColor* color, const Matrix& viewMatrix, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds)
+{
     auto pass = renderer.currentPass();
-    auto stroke = (flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke);
-    auto bbox = stroke ? geometry.strokeBBox : geometry.fillBBox;
-    result.bounds = stroke ? gpuTransformBounds(bbox, geometry.matrix) : bbox;
-    result.bounds.intersect(viewBounds);
-    result.viewBounds = viewBounds;
-    result.clipped = !shape.clips.empty();
+    auto clipped = !shape.clips.empty();
 
-    cover->setViewport(GlRenderer::viewportRegion(pass->getViewport(), result.bounds));
-
-    if (color) addStencilCoverSolidLayout(cover, gpuBuffer, bbox, *color);
-    else addStencilCoverPositionLayout(cover, gpuBuffer, bbox);
-    cover->useDrawArrays = true;
-    cover->arrayMode = GL_TRIANGLES;
-    cover->arrayOffset = 0;
-    cover->indexCnt = COVER_VERTEX_COUNT;
-    result.buffer = stroke ? &geometry.stroke : &geometry.fill;
-    // Cache this before writing stencil indices; the batch needs the
-    // pre-mutation answer to keep the index stream mergeable.
-    result.merge = mergeable(pass, result.mode, result.clipped, result.bounds, result.buffer);
-
-    result.stencil = new GlRenderTask(renderer.mPrograms[GlRenderer::RT_Stencil]);
-    result.stencil->setViewMatrix(cover->viewMatrix);
-    result.stencil->drawDepth = cover->drawDepth;
-    result.indices = drawStencilGeometry(result.stencil, gpuBuffer, result.buffer);
-    result.stencil->setViewport(cover->viewport);
-    return result;
-}
-
-bool GlStencilCoverBatch::intersects(const RenderRegion& bounds) const
-{
-    auto min = ySorted ? bounds.yMin : bounds.xMin;
-    auto max = ySorted ? bounds.yMax : bounds.xMax;
-    for (auto& p : this->bounds) {
-        auto pMin = ySorted ? p.yMin : p.xMin;
-        if ((ySorted ? p.yMax : p.xMax) <= min) continue;
-        if (pMin >= max) break;
-        if (p.intersected(bounds)) return true;
-    }
-
-    return false;
-}
-
-void GlStencilCoverBatch::addBounds(const RenderRegion& bounds)
-{
-    auto p = this->bounds.count;
-    auto min = ySorted ? bounds.yMin : bounds.xMin;
-    this->bounds.grow(1);
-    while (p > 0 && (ySorted ? this->bounds[p - 1].yMin : this->bounds[p - 1].xMin) > min) {
-        this->bounds[p] = this->bounds[p - 1];
-        --p;
-    }
-    this->bounds[p] = bounds;
-    ++this->bounds.count;
-}
-
-bool GlStencilCoverBatch::mergeable(const GlRenderPass* pass, GlStencilMode mode, bool clipped, const RenderRegion& bounds, const GlGeometryBuffer* stencilBuffer) const
-{
-    if (!open) return false;
-    // A new current pass is a hard batch boundary; fail before touching the old pass/task pair.
-    if (this->pass != pass) return false;
-    if (pass->lastTask() != task) return false;
-    if (this->mode != mode) return false;
-    // drawClip() clears the batch for every clipped paint, so different clip
-    // chains cannot continue the same batch. Only clipped vs unclipped needs
-    // an extra merge guard here.
-    if (this->clipped != clipped) return false;
-    if (bounds.invalid()) return false;
-    if (this->bounds.count >= BATCH_REGION_MAX_COUNT) return false;
-    auto incomingVertexCount = stencilBuffer ? stencilBuffer->vertex.count : 0;
-    auto incomingIndexCount = stencilBuffer ? stencilBuffer->index.count : 0;
-    if (incomingVertexCount > BATCH_VERTEX_MAX_COUNT || vertexCount > BATCH_VERTEX_MAX_COUNT - incomingVertexCount) return false;
-    if (incomingIndexCount > BATCH_INDEX_MAX_COUNT || indexCount > BATCH_INDEX_MAX_COUNT - incomingIndexCount) return false;
-    return !intersects(bounds);
-}
-
-void GlStencilCoverBatch::draw(GlRenderPass* pass, GlRenderTask* cover, const Preparation& preparation)
-{
-    if (!preparation.stencil) {
+    if (mode == GlStencilMode::None) {
+        shape.geometry.draw(cover, &renderer.mGpuBuffer, flag);
+        GpuScheduleMatch match = {};
+        if (!clipped) {
+            GpuBatchRequest req = {{viewBounds, 0, GpuBatchKind::Single, renderer.mBlendMethod, 0, 255}, viewRegion, 0, 0, false, pass->getViewport().sh() > pass->getViewport().sw()};
+            match = renderer.mBatchScheduler.schedule(pass, pass->taskData(), pass->taskCount(), req);
+        }
         pass->addRenderTask(cover);
+        renderer.mBatchScheduler.bindTask(match, cover);
         return;
     }
 
-    if (preparation.merge) append(preparation.stencil, cover, preparation.bounds, preparation.viewBounds, preparation.buffer, preparation.indices);
-    else emitSingle(pass, preparation.stencil, cover, preparation.mode, preparation.clipped, preparation.bounds, preparation.viewBounds, preparation.buffer);
-}
+    auto stroke = (flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke);
+    auto bbox = stroke ? shape.geometry.strokeBBox : shape.geometry.fillBBox;
+    auto stencilBuffer = stroke ? &shape.geometry.stroke : &shape.geometry.fill;
 
-void GlStencilCoverBatch::emitSingle(GlRenderPass* pass, GlRenderTask* stencil, GlRenderTask* cover, GlStencilMode mode, bool clipped, const RenderRegion& bounds, const RenderRegion& viewBounds, const GlGeometryBuffer* stencilBuffer)
-{
-    auto task = new GlStencilCoverTask(stencil, cover, mode);
+    if (clipped) {
+        if (!cover) {
+            cover = new GlRenderTask(renderer.mPrograms[GlRenderer::RT_Color], renderer.mBlendMethod);
+            cover->setViewMatrix(viewMatrix);
+            cover->setDrawDepth(depth);
+            cover->setViewport(viewRegion);
+        }
+        if (color) addStencilCoverSolidLayout(cover, &renderer.mGpuBuffer, bbox, *color);
+        else addStencilCoverPositionLayout(cover, &renderer.mGpuBuffer, bbox);
+        cover->useDrawArrays = true;
+        cover->arrayMode = GL_TRIANGLES;
+        cover->arrayOffset = 0;
+        cover->indexCnt = COVER_VERTEX_COUNT;
+
+        auto stencil = new GlRenderTask(renderer.mPrograms[GlRenderer::RT_Stencil]);
+        stencil->setViewMatrix(viewMatrix);
+        stencil->setDrawDepth(depth);
+        stencil->setViewport(viewRegion);
+        drawStencilGeometry(stencil, &renderer.mGpuBuffer, stencilBuffer);
+        pass->addRenderTask(new GlStencilCoverTask(stencil, cover, mode));
+        return;
+    }
+
+    GpuBatchRequest req = {
+        {{}, 0, GpuBatchKind::Stencil, BlendMethod::Normal, static_cast<uint8_t>(mode), 255},
+        viewRegion,
+        stencilBuffer->vertex.count,
+        stencilBuffer->index.count,
+        true,
+        pass->getViewport().sh() > pass->getViewport().sw(),
+    };
+    auto match = renderer.mBatchScheduler.schedule(pass, pass->taskData(), pass->taskCount(), req);
+    GlStencilCoverTask::Item item = {
+        stencilBuffer,
+        cover,
+        viewMatrix,
+        bbox,
+        viewRegion,
+        viewBounds,
+        static_cast<float>(depth),
+        color ? *color : RenderColor{},
+        renderer.mBlendMethod,
+        color != nullptr,
+    };
+    if (match.matched) {
+        static_cast<GlStencilCoverTask*>(match.task)->items.push(item);
+        return;
+    }
+
+    auto task = new GlStencilCoverTask(renderer.mPrograms[GlRenderer::RT_Stencil], renderer.mPrograms[GlRenderer::RT_Color], mode);
+    task->items.push(item);
     pass->addRenderTask(task);
-
-    this->pass = pass;
-    this->task = task;
-    this->mode = mode;
-    this->clipped = clipped;
-    ySorted = pass->getViewport().sh() > pass->getViewport().sw();
-    coverViewBounds = viewBounds;
-    if (this->bounds.reserved > BATCH_REGION_RESET_THRESHOLD) this->bounds.reset();
-    else this->bounds.clear();
-    setStencilMergeTarget(stencil, viewBounds, stencilBuffer);
-    open = bounds.valid();
-    if (open) addBounds(bounds);
-}
-
-void GlStencilCoverBatch::append(GlRenderTask* stencil, GlRenderTask* cover, const RenderRegion& bounds, const RenderRegion& viewBounds, const GlGeometryBuffer* stencilBuffer, uint32_t* stencilIndices)
-{
-    if (!mergeCover(cover, viewBounds)) {
-        task->coverTasks.push(cover);
-        coverViewBounds = viewBounds;
-    }
-    if (!merge(stencil, viewBounds, stencilBuffer, stencilIndices)) {
-        task->stencilTasks.push(stencil);
-        setStencilMergeTarget(stencil, viewBounds, stencilBuffer);
-    }
-    addBounds(bounds);
-}
-
-void GlStencilCoverBatch::setStencilMergeTarget(GlRenderTask* stencil, const RenderRegion& viewBounds, const GlGeometryBuffer* stencilBuffer)
-{
-    stencilTask = stencil;
-    stencilViewBounds = viewBounds;
-    vertexCount = stencilBuffer ? stencilBuffer->vertex.count : 0;
-    indexOffset = stencil->indexOffset;
-    indexCount = stencil->indexCnt;
-}
-
-bool GlStencilCoverBatch::merge(GlRenderTask* stencil, const RenderRegion& viewBounds, const GlGeometryBuffer* stencilBuffer, uint32_t* stencilIndices)
-{
-    auto incomingVertexCount = stencilBuffer ? stencilBuffer->vertex.count : 0;
-    if (!stencilTask || vertexCount == 0 || incomingVertexCount == 0) return false;
-    if (!(stencilViewBounds == viewBounds)) return false;
-    if (!stencilIndices) return false;
-    if (stencilTask->program != stencil->program) return false;
-    if (stencilTask->useViewMatrix != stencil->useViewMatrix) return false;
-    if (stencilTask->useViewMatrix && !(stencilTask->viewMatrix == stencil->viewMatrix)) return false;
-
-    const auto& layouts = stencilTask->vertexLayout;
-    const auto& appendLayouts = stencil->vertexLayout;
-    if (layouts.count != 1 || appendLayouts.count != 1) return false;
-
-    const auto& layout = layouts[0];
-    const auto& appendLayout = appendLayouts[0];
-    if (layout.index != appendLayout.index || layout.size != appendLayout.size || layout.stride != appendLayout.stride) return false;
-    if (layout.offset + vertexCount * layout.stride != appendLayout.offset || layout.type != appendLayout.type || layout.normalized != appendLayout.normalized) return false;
-    if (layout.arrayBufferId != appendLayout.arrayBufferId) return false;
-
-    auto expectedIndexOffset = indexOffset + indexCount * sizeof(uint32_t);
-    if (stencil->indexOffset != expectedIndexOffset) return false;
-
-    buildIndices(stencilIndices, stencilBuffer, vertexCount);
-    indexCount += stencil->indexCnt;
-    vertexCount += incomingVertexCount;
-    stencilTask->indexOffset = indexOffset;
-    stencilTask->indexCnt = indexCount;
-    stencilTask->drawDepth = stencil->drawDepth;
-    stencilTask->viewport.add(stencil->viewport);
-
-    delete stencil;
-    return true;
-}
-
-bool GlStencilCoverBatch::mergeCover(GlRenderTask* cover, const RenderRegion& viewBounds)
-{
-    if (task->coverTasks.empty()) return false;
-    if (!(coverViewBounds == viewBounds)) return false;
-
-    auto dst = task->coverTasks.last();
-    if (dst->program != cover->program) return false;
-    if (dst->blendMethod != cover->blendMethod) return false;
-    if (!dst->bindResources.empty() || !cover->bindResources.empty()) return false;
-    if (!dst->useDrawArrays || !cover->useDrawArrays) return false;
-    if (dst->arrayMode != GL_TRIANGLES || cover->arrayMode != GL_TRIANGLES) return false;
-    if (dst->useVertexColor || cover->useVertexColor) return false;
-    if (dst->useViewMatrix != cover->useViewMatrix) return false;
-    if (dst->useViewMatrix && !(dst->viewMatrix == cover->viewMatrix)) return false;
-
-    const auto& layouts = dst->vertexLayout;
-    const auto& coverLayouts = cover->vertexLayout;
-    if (!solidCoverLayout(layouts) || !solidCoverLayout(coverLayouts)) return false;
-
-    const auto& position = layouts[0];
-    const auto& coverPosition = coverLayouts[0];
-    const auto& color = layouts[1];
-    const auto& coverColor = coverLayouts[1];
-    if (position.stride != coverPosition.stride || position.arrayBufferId != coverPosition.arrayBufferId) return false;
-    if (color.stride != coverColor.stride || color.arrayBufferId != coverColor.arrayBufferId) return false;
-
-    auto dstEnd = position.offset + (static_cast<size_t>(dst->arrayOffset) + dst->indexCnt) * position.stride;
-    auto coverStart = coverPosition.offset + static_cast<size_t>(cover->arrayOffset) * coverPosition.stride;
-    auto colorEnd = color.offset + (static_cast<size_t>(dst->arrayOffset) + dst->indexCnt) * color.stride;
-    auto coverColorStart = coverColor.offset + static_cast<size_t>(cover->arrayOffset) * coverColor.stride;
-    assert(dstEnd == coverStart && colorEnd == coverColorStart);
-    if (dstEnd != coverStart || colorEnd != coverColorStart) return false;
-
-    dst->indexCnt += cover->indexCnt;
-    dst->viewport.add(cover->viewport);
-    dst->drawDepth = cover->drawDepth;
-
-    delete cover;
-    return true;
+    renderer.mBatchScheduler.bindTask(match, task);
 }

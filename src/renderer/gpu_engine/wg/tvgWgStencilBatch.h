@@ -23,19 +23,12 @@
 #ifndef _TVG_WG_STENCIL_BATCH_H_
 #define _TVG_WG_STENCIL_BATCH_H_
 
+#include "tvgGpuCommon.h"
 #include "tvgWgRenderTask.h"
 
 struct WgStencilBatch
 {
-    bool draw(WgSceneTask* sceneTask, WgShape* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList);
-
-    WgSceneTask* sceneTask{};
-    WgRenderTask* task{};
-    WgShape* first{};
-    Array<RenderRegion> bounds;
-    RenderRegion viewport{};
-    FillRule fillRule{};
-    bool ySorted{};
+    static bool draw(GpuBatchScheduler& scheduler, WgSceneTask* sceneTask, WgShape* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList);
 };
 
 #endif  // _TVG_WG_STENCIL_BATCH_H_

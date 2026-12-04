@@ -896,4 +896,140 @@ bool gpuPointInFillMesh(const Point& p, const Point* vertices, const uint32_t* i
     return (rule == FillRule::EvenOdd) ? (winding % 2 != 0) : (winding != 0);
 }
 
+#ifdef __EMSCRIPTEN__
+static constexpr uint32_t GPU_BATCH_REGION_MAX_COUNT = 256;
+static constexpr uint32_t GPU_BATCH_REGION_RESET_THRESHOLD = 64;
+static constexpr uint32_t GPU_BATCH_VERTEX_MAX_COUNT = 65536;
+static constexpr uint32_t GPU_BATCH_INDEX_MAX_COUNT = 262144;
+#else
+static constexpr uint32_t GPU_BATCH_REGION_MAX_COUNT = 512;
+static constexpr uint32_t GPU_BATCH_REGION_RESET_THRESHOLD = 128;
+static constexpr uint32_t GPU_BATCH_VERTEX_MAX_COUNT = 262144;
+static constexpr uint32_t GPU_BATCH_INDEX_MAX_COUNT = 1048576;
+#endif
+static constexpr uint32_t GPU_BATCH_COARSE_REGION_CAP = 128;
+
+static void _resetRegions(Array<RenderRegion>& regions)
+{
+    if (regions.reserved > GPU_BATCH_REGION_RESET_THRESHOLD) regions.reset();
+    else regions.clear();
+}
+
+void GpuBatchScheduler::reset(void* owner)
+{
+    this->owner = owner;
+    nextSlot = 0;
+    for (uint8_t i = 0; i < WINDOW_SIZE; ++i) {
+        slotTasks[i] = nullptr;
+        _resetRegions(slots[i].regions);
+    }
+}
+
+bool GpuBatchScheduler::intersects(const GpuBatchSlot& slot, const RenderRegion& bounds)
+{
+    if (!slot.unionBounds.intersected(bounds)) return false;
+    if (slot.coarseBounds) return true;
+
+    auto min = slot.ySorted ? bounds.yMin : bounds.xMin;
+    auto max = slot.ySorted ? bounds.yMax : bounds.xMax;
+    for (auto& p : slot.regions) {
+        auto pMin = slot.ySorted ? p.yMin : p.xMin;
+        if ((slot.ySorted ? p.yMax : p.xMax) <= min) continue;
+        if (pMin >= max) break;
+        if (p.intersected(bounds)) return true;
+    }
+    return false;
+}
+
+void GpuBatchScheduler::addBounds(GpuBatchSlot& slot, const RenderRegion& bounds)
+{
+    auto p = slot.regions.count;
+    auto min = slot.ySorted ? bounds.yMin : bounds.xMin;
+    slot.regions.grow(1);
+    while (p > 0 && (slot.ySorted ? slot.regions[p - 1].yMin : slot.regions[p - 1].xMin) > min) {
+        slot.regions[p] = slot.regions[p - 1];
+        --p;
+    }
+    slot.regions[p] = bounds;
+    ++slot.regions.count;
+}
+
+bool GpuBatchScheduler::canMerge(const GpuBatchSlot& slot, const GpuBatchRequest& req)
+{
+    if (req.key.kind == GpuBatchKind::Single) return false;
+    if (!(slot.key == req.key)) return false;
+    if (slot.vertexCount > GPU_BATCH_VERTEX_MAX_COUNT - req.vertexCount) return false;
+    if (slot.indexCount > GPU_BATCH_INDEX_MAX_COUNT - req.indexCount) return false;
+    if (req.selfDisjoint) {
+        if (slot.regions.count >= GPU_BATCH_REGION_MAX_COUNT) return false;
+        if (intersects(slot, req.bounds)) return false;
+    }
+    return true;
+}
+
+void GpuBatchScheduler::commitMerge(GpuBatchSlot& slot, const GpuBatchRequest& req)
+{
+    slot.unionBounds.add(req.bounds);
+    slot.vertexCount += req.vertexCount;
+    slot.indexCount += req.indexCount;
+    ++slot.itemCount;
+    if (!slot.coarseBounds) {
+        auto cap = slot.selfDisjoint ? GPU_BATCH_REGION_MAX_COUNT : GPU_BATCH_COARSE_REGION_CAP;
+        if (slot.regions.count < cap) addBounds(slot, req.bounds);
+        else {
+            slot.coarseBounds = true;
+            _resetRegions(slot.regions);
+        }
+    }
+}
+
+void GpuBatchScheduler::initSlot(GpuBatchSlot& slot, const GpuBatchRequest& req)
+{
+    slot.key = req.key;
+    slot.unionBounds = req.bounds;
+    _resetRegions(slot.regions);
+    slot.regions.push(req.bounds);
+    slot.vertexCount = req.vertexCount;
+    slot.indexCount = req.indexCount;
+    slot.itemCount = 1;
+    slot.selfDisjoint = req.selfDisjoint;
+    slot.ySorted = req.ySorted;
+    slot.coarseBounds = false;
+}
+
+GpuScheduleMatch GpuBatchScheduler::schedule(void* owner, void* const* tasks, uint32_t taskCount, const GpuBatchRequest& req)
+{
+    if (this->owner != owner || taskCount == 0) reset(owner);
+    if (req.bounds.invalid() || req.vertexCount > GPU_BATCH_VERTEX_MAX_COUNT || req.indexCount > GPU_BATCH_INDEX_MAX_COUNT) return {};
+
+    auto scanCount = taskCount < WINDOW_SIZE ? taskCount : uint32_t(WINDOW_SIZE);
+    for (uint32_t step = 1; step <= scanCount; ++step) {
+        auto taskIdx = taskCount - step;
+        auto candidate = tasks[taskIdx];
+        if (!candidate) break;
+
+        int32_t found = -1;
+        for (uint8_t s = 0; s < WINDOW_SIZE; ++s) {
+            if (slotTasks[s] == candidate) {
+                found = s;
+                break;
+            }
+        }
+        if (found < 0) break;
+
+        auto& slot = slots[found];
+        if (canMerge(slot, req)) {
+            commitMerge(slot, req);
+            return {candidate, taskIdx, static_cast<uint8_t>(found), true, slot.itemCount == 2, true};
+        }
+        if (intersects(slot, req.bounds)) break;
+    }
+
+    auto slotIdx = nextSlot;
+    nextSlot = (nextSlot + 1) % WINDOW_SIZE;
+    slotTasks[slotIdx] = nullptr;
+    initSlot(slots[slotIdx], req);
+    return {nullptr, taskCount, slotIdx, false, false, true};
+}
+
 }  // namespace tvg

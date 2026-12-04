@@ -100,8 +100,7 @@ private:
     Array<WgRenderTarget*> mRenderTargetStack;
     Array<WgSceneTask*> mSceneTaskStack;
     Array<WgRenderTask*> mRenderTaskList;
-    WgSolidBatch mSolidBatch;
-    WgStencilBatch mStencilBatch;
+    GpuBatchScheduler mBatchScheduler;
     WgRenderTargetPool mRenderTargetPool;
     WgPaintPool mPaintPool;
     WgRenderEffectPool mEffectPool;

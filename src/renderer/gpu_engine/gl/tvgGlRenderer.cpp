@@ -119,8 +119,7 @@ void GlRenderer::clearDisposes()
 
     for (auto& p : mRenderPassStack) delete (p);
     mRenderPassStack.clear();
-    mSolidBatch.clear();
-    mStencilCoverBatch.clear();
+    mBatchScheduler.reset();
 }
 
 
@@ -327,22 +326,14 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
     bbox.intersect(viewBounds);
     if (bbox.invalid()) return;
 
+    auto viewBoundsRegion = viewportRegion(vp, viewBounds);
     auto viewRegion = viewportRegion(vp, bbox);
     auto stencilMode = shape.geometry.stencilMode(flag);
 
     if (!stroke && _nativeBlend(mBlendMethod) && stencilMode == GlStencilMode::None && shape.clips.empty()) {
-        mSolidBatch.draw(*this, shape, c, depth, viewRegion, viewportRegion(vp, viewBounds));
+        GlSolidBatch::draw(*this, shape, c, depth, viewRegion, viewBoundsRegion);
         return;
     }
-
-    if (!shape.clips.empty()) mSolidBatch.clear();
-
-    GlRenderTarget* dstCopyFbo = nullptr;
-    auto task = createPrimitiveTask(RT_Color, BlendSource::Solid, viewRegion, dstCopyFbo);
-    auto viewMatrix = _viewMatrix(shape.geometry, currentPass()->getViewMatrix(), flag);
-
-    task->setViewMatrix(viewMatrix);
-    task->setDrawDepth(depth);
 
     auto a = MULTIPLY(c.a, shape.opacity);
     if (flag & RenderUpdateFlag::Stroke) {
@@ -356,18 +347,24 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
 
     // A copied destination can be overwritten repeatedly. Native blending
     // must keep stencil coverage even for opaque, overlapping strokes.
-    if (stroke && (dstCopyFbo || (!blendShape && a == 255))) {
+    if (stroke && (!_nativeBlend(mBlendMethod) || (!blendShape && a == 255))) {
         stencilMode = GlStencilMode::None;
     }
 
-    if (stencilMode == GlStencilMode::None) task->setVertexColor(color.r / 255.f, color.g / 255.f, color.b / 255.f, color.a / 255.f);
-    task->setViewport(viewRegion);
+    auto viewMatrix = _viewMatrix(shape.geometry, currentPass()->getViewMatrix(), flag);
+    GlRenderTask* task = nullptr;
+    if (stencilMode == GlStencilMode::None || !_nativeBlend(mBlendMethod)) {
+        GlRenderTarget* dstCopyFbo = nullptr;
+        task = createPrimitiveTask(RT_Color, BlendSource::Solid, viewRegion, dstCopyFbo);
+        task->setViewMatrix(viewMatrix);
+        task->setDrawDepth(depth);
+        if (stencilMode == GlStencilMode::None) task->setVertexColor(color.r / 255.f, color.g / 255.f, color.b / 255.f, color.a / 255.f);
+        task->setViewport(viewRegion);
+        // Keep BlendRegion on the existing solid-shape blend UBO slot.
+        bindBlendTarget(task, dstCopyFbo, viewRegion, 2);
+    }
 
-    auto preparation = mStencilCoverBatch.prepare(*this, task, shape, flag, stencilMode, &color, viewBounds);
-    // Keep BlendRegion on the existing solid-shape blend UBO slot.
-    bindBlendTarget(task, dstCopyFbo, viewRegion, 2);
-
-    mStencilCoverBatch.draw(currentPass(), task, preparation);
+    GlStencilCoverBatch::draw(*this, shape, flag, stencilMode, task, &color, viewMatrix, depth, viewRegion, viewBoundsRegion);
 }
 
 void GlRenderer::drawPrimitive(GlShape& shape, const Fill* fill, RenderUpdateFlag flag, int32_t depth)
@@ -502,18 +499,13 @@ void GlRenderer::drawPrimitive(GlShape& shape, const Fill* fill, RenderUpdateFla
 
     auto stencilMode = shape.geometry.stencilMode(flag);
     if (stroke && (dstCopyFbo || (mBlendMethod == BlendMethod::Normal && opaque))) stencilMode = GlStencilMode::None;
-    auto preparation = mStencilCoverBatch.prepare(*this, task, shape, flag, stencilMode, nullptr, viewBounds);
-
-    mStencilCoverBatch.draw(currentPass(), task, preparation);
+    GlStencilCoverBatch::draw(*this, shape, flag, stencilMode, task, nullptr, viewMatrix, depth, viewRegion, viewportRegion(vp, viewBounds));
 }
 
 
 void GlRenderer::drawClip(Array<RenderData>& clips, const RenderRegion& viewBounds)
 {
     if (viewBounds.invalid()) return;
-
-    // Clip is a render boundary.
-    mStencilCoverBatch.clear();
 
     // Clip masks must stay inside the target paint view bounds. Fast-tracked
     // Lottie clips narrow geometry.viewport while the pass viewport remains
@@ -585,7 +577,7 @@ void GlRenderer::endBlendingCompose(GlRenderTask* stencilTask)
     auto blendPass = mRenderPassStack.pick();
     blendPass->setDrawDepth(currentPass()->nextDrawDepth());
 
-    auto composeTask = blendPass->endRenderPass<GlComposeTask>(nullptr, currentPass()->getFboId());
+    auto composeTask = blendPass->endRenderPass<GlComposeTask>(nullptr, currentPass()->getFboId(), mGpuBuffer);
 
     const auto& vp = blendPass->getViewport();
     if (mBlendPool.count < 2) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
@@ -832,12 +824,12 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
             default: break;
         }
         if (program && !selfPass->isEmpty() && !maskPass->isEmpty()) {
-            auto prev_task = maskPass->endRenderPass<GlComposeTask>(nullptr, currentPass()->getFboId());
+            auto prev_task = maskPass->endRenderPass<GlComposeTask>(nullptr, currentPass()->getFboId(), mGpuBuffer);
             prev_task->setDrawDepth(currentPass()->nextDrawDepth());
             prev_task->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
             prev_task->setViewport(glCmp->bbox);
 
-            auto composeTask = selfPass->endRenderPass<GlDrawBlitTask>(program, currentPass()->getFboId());
+            auto composeTask = selfPass->endRenderPass<GlDrawBlitTask>(program, currentPass()->getFboId(), mGpuBuffer);
             composeTask->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
             composeTask->prevTask = prev_task;
 
@@ -865,7 +857,7 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
             uint32_t info[4] = {cmp->opacity, 0, 0, 0};
 
             auto program = getBlendProgram(glCmp->blendMethod, BlendSource::Scene);
-            auto task = renderPass->endRenderPass<GlSceneBlendTask>(program, currentPass()->getFboId());
+            auto task = renderPass->endRenderPass<GlSceneBlendTask>(program, currentPass()->getFboId(), mGpuBuffer);
             task->srcFbo = currentPass()->fbo;
             task->dstCopyFbo = dstCopyFbo;
             task->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
@@ -893,7 +885,7 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
     } else {
         auto renderPass = mRenderPassStack.pick();
         if (!renderPass->isEmpty()) {
-            auto task = renderPass->endRenderPass<GlDrawBlitTask>(mPrograms[RT_Image], currentPass()->getFboId());
+            auto task = renderPass->endRenderPass<GlDrawBlitTask>(mPrograms[RT_Image], currentPass()->getFboId(), mGpuBuffer);
             task->blendMethod = glCmp->blendMethod;
             task->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
             prepareCmpTask(task, glCmp->bbox, renderPass->getFboWidth(), renderPass->getFboHeight());
@@ -994,7 +986,7 @@ bool GlRenderer::sync()
     mStateCache.enable(GL_DEPTH_TEST);
     mStateCache.depthFunc(GL_GREATER);
 
-    auto task = mRenderPassStack.first()->endRenderPass<GlBlitTask>(mPrograms[RT_Blit], mTargetFboId);
+    auto task = mRenderPassStack.first()->endRenderPass<GlBlitTask>(mPrograms[RT_Blit], mTargetFboId, mGpuBuffer);
 
     prepareBlitTask(task);
 
@@ -1183,8 +1175,10 @@ bool GlRenderer::renderImage(void* data)
 
     auto nativeBlend = _nativeBlend(mBlendMethod);
     if (currentPass()->fbo == &mRootTarget && nativeBlend && image->clips.empty() && image->geometry.viewport == vp) {
-        auto viewRegion = viewportRegion(vp, bbox);
-        mSolidBatch.draw(*this, *image, drawDepth, viewRegion, viewRegion);
+        auto imgBounds = image->geometry.bounds();
+        imgBounds.intersect(bbox);
+        if (imgBounds.invalid()) return true;
+        GlSolidBatch::draw(*this, *image, drawDepth, viewportRegion(vp, imgBounds), viewportRegion(vp, bbox));
         return true;
     }
 

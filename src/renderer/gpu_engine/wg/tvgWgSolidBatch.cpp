@@ -20,94 +20,136 @@
  * SOFTWARE.
  */
 
+#include <cmath>
 #include "tvgWgSolidBatch.h"
 
-static inline bool eligible(const WgShape* rdata, BlendMethod blendMethod)
+static void _replaceTask(Array<WgRenderTask*>& list, WgRenderTask* oldTask, WgRenderTask* newTask)
+{
+    for (int32_t i = static_cast<int32_t>(list.count) - 1; i >= 0; --i) {
+        if (list[i] == oldTask) {
+            list[i] = newTask;
+            return;
+        }
+    }
+}
+
+bool WgSolidBatch::clipBounds(const BBox& bbox, const RenderRegion& viewport, RenderRegion& bounds)
+{
+    if (viewport.invalid()) return false;
+    if (!std::isfinite(bbox.min.x) || !std::isfinite(bbox.min.y) || !std::isfinite(bbox.max.x) || !std::isfinite(bbox.max.y)) return false;
+
+    const auto minX = tvg::clamp(static_cast<double>(bbox.min.x), static_cast<double>(viewport.xMin), static_cast<double>(viewport.xMax));
+    const auto minY = tvg::clamp(static_cast<double>(bbox.min.y), static_cast<double>(viewport.yMin), static_cast<double>(viewport.yMax));
+    const auto maxX = tvg::clamp(static_cast<double>(bbox.max.x), static_cast<double>(viewport.xMin), static_cast<double>(viewport.xMax));
+    const auto maxY = tvg::clamp(static_cast<double>(bbox.max.y), static_cast<double>(viewport.yMin), static_cast<double>(viewport.yMax));
+    if (maxX <= minX || maxY <= minY) return false;
+
+    bounds = {static_cast<int32_t>(std::floor(minX)), static_cast<int32_t>(std::floor(minY)), static_cast<int32_t>(std::ceil(maxX)), static_cast<int32_t>(std::ceil(maxY))};
+    return true;
+}
+
+bool WgSolidBatch::imageBounds(const WgImage* rdata, RenderRegion& bounds)
+{
+    if (rdata->mesh.vbuffer.empty()) return false;
+
+    BBox bbox = {rdata->mesh.vbuffer[0], rdata->mesh.vbuffer[0]};
+    for (uint32_t i = 1; i < rdata->mesh.vbuffer.count; ++i) {
+        bbox.min = tvg::min(bbox.min, rdata->mesh.vbuffer[i]);
+        bbox.max = tvg::max(bbox.max, rdata->mesh.vbuffer[i]);
+    }
+    return clipBounds(bbox, rdata->viewport, bounds);
+}
+
+void WgSolidBatch::drawShapeBatch(GpuBatchScheduler& scheduler, WgSceneTask* sceneTask, WgShape* rdata, const GpuBatchRequest& req, bool stencilBatch, Array<WgRenderTask*>& renderTaskList)
+{
+    auto match = scheduler.schedule(sceneTask, reinterpret_cast<void* const*>(sceneTask->children.data), sceneTask->children.count, req);
+    if (!match.matched) {
+        auto task = new WgPaintTask(rdata, BlendMethod::Normal);
+        sceneTask->children.push(task);
+        renderTaskList.push(task);
+        scheduler.bindTask(match, task);
+        return;
+    }
+
+    if (match.promoted) {
+        auto oldTask = static_cast<WgPaintTask*>(match.task);
+        auto batchTask = new WgBatchTask(static_cast<WgShape*>(oldTask->renderPaint), rdata, stencilBatch);
+        sceneTask->children[match.taskIndex] = batchTask;
+        _replaceTask(renderTaskList, oldTask, batchTask);
+        delete oldTask;
+        scheduler.bindTask(match, batchTask);
+    } else {
+        static_cast<WgBatchTask*>(match.task)->shapes.push(rdata);
+    }
+}
+
+static inline bool eligible(const WgShape* rdata, BlendMethod blendMethod, RenderRegion& bounds)
 {
     if (blendMethod != BlendMethod::Normal) return false;
     if (!rdata->shape.setting.valid || rdata->shape.setting.fillType != WgRenderSettingsType::Solid) return false;
     if (!rdata->convex || rdata->viewport.invalid() || !rdata->clips.empty()) return false;
     if (rdata->shape.mesh.vbuffer.empty() || rdata->shape.mesh.ibuffer.empty()) return false;
     if (rdata->stroke.setting.valid && !rdata->stroke.mesh.ibuffer.empty()) return false;
-    return true;
+    return WgSolidBatch::clipBounds(rdata->bbox, rdata->viewport, bounds);
 }
 
-static inline bool eligible(const WgImage* rdata, BlendMethod blendMethod)
+static inline bool eligible(const WgImage* rdata, BlendMethod blendMethod, RenderRegion& bounds)
 {
     if (blendMethod != BlendMethod::Normal) return false;
-    if (rdata->viewport.invalid() || !rdata->clips.empty() || !rdata->bindGroup) return false;
+    if (rdata->viewport.invalid() || !rdata->clips.empty() || !rdata->bindGroup || !rdata->surface) return false;
     if (rdata->mesh.vbuffer.empty() || rdata->mesh.ibuffer.empty()) return false;
+    return WgSolidBatch::imageBounds(rdata, bounds);
+}
+
+bool WgSolidBatch::draw(GpuBatchScheduler& scheduler, WgSceneTask* sceneTask, WgShape* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList)
+{
+    RenderRegion bounds;
+    if (!eligible(rdata, blendMethod, bounds)) return false;
+
+    GpuBatchRequest req = {
+        {rdata->viewport, 0, GpuBatchKind::Solid, blendMethod, 0, 255},
+        bounds,
+        rdata->shape.mesh.vbuffer.count,
+        rdata->shape.mesh.ibuffer.count,
+        false,
+        rdata->viewport.sh() > rdata->viewport.sw(),
+    };
+    drawShapeBatch(scheduler, sceneTask, rdata, req, false, renderTaskList);
     return true;
 }
 
-static inline bool appendable(WgSceneTask* batchSceneTask, WgRenderTask* batchTask, const RenderRegion& batchViewport, WgSceneTask* sceneTask, const WgPaint* rdata, const Array<WgRenderTask*>& renderTaskList)
+bool WgSolidBatch::draw(GpuBatchScheduler& scheduler, WgSceneTask* sceneTask, WgImage* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList)
 {
-    // Any task submitted after the candidate is an implicit batch boundary.
-    if (batchSceneTask != sceneTask) return false;
-    if (sceneTask->children.last() != batchTask) return false;
-    if (renderTaskList.last() != batchTask) return false;
-    if (!(batchViewport == rdata->viewport)) return false;
-    return true;
-}
+    RenderRegion bounds;
+    if (!eligible(rdata, blendMethod, bounds)) return false;
 
-static inline WgRenderTask* emitSingle(WgSceneTask* sceneTask, WgPaint* rdata, Array<WgRenderTask*>& renderTaskList)
-{
-    auto task = new WgPaintTask(rdata, BlendMethod::Normal);
-    sceneTask->children.push(task);
-    renderTaskList.push(task);
-    return task;
-}
-
-static inline WgRenderTask* promote(WgSceneTask* sceneTask, WgRenderTask* task, WgRenderTask* batchTask, Array<WgRenderTask*>& renderTaskList)
-{
-    // Tasks are staged only after the tree is complete, so replacing its tail is safe.
-    sceneTask->children.last() = batchTask;
-    renderTaskList.last() = batchTask;
-    delete task;
-
-    return batchTask;
-}
-
-bool WgSolidBatch::draw(WgSceneTask* sceneTask, WgShape* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList)
-{
-    if (!eligible(rdata, blendMethod)) return false;
-
-    if (type != Type::Shape || !appendable(this->sceneTask, task, viewport, sceneTask, rdata, renderTaskList)) {
-        task = emitSingle(sceneTask, rdata, renderTaskList);
-        this->sceneTask = sceneTask;
-        first = rdata;
-        viewport = rdata->viewport;
-        type = Type::Shape;
-        batched = false;
+    auto opacity = static_cast<uint8_t>(std::lround(rdata->setting.settings.options.vec[3] * 255.0f));
+    GpuBatchRequest req = {
+        {rdata->viewport, reinterpret_cast<uintptr_t>(rdata->bindGroup), GpuBatchKind::Image, blendMethod, static_cast<uint8_t>(rdata->surface->cs), opacity},
+        bounds,
+        rdata->mesh.vbuffer.count * 2,
+        rdata->mesh.ibuffer.count,
+        false,
+        rdata->viewport.sh() > rdata->viewport.sw(),
+    };
+    auto match = scheduler.schedule(sceneTask, reinterpret_cast<void* const*>(sceneTask->children.data), sceneTask->children.count, req);
+    if (!match.matched) {
+        auto task = new WgPaintTask(rdata, BlendMethod::Normal);
+        sceneTask->children.push(task);
+        renderTaskList.push(task);
+        scheduler.bindTask(match, task);
         return true;
     }
 
-    if (!batched) {
-        task = promote(sceneTask, task, new WgBatchTask(static_cast<WgShape*>(first), rdata, false), renderTaskList);
-        batched = true;
-    } else static_cast<WgBatchTask*>(task)->shapes.push(rdata);
-    return true;
-}
-
-bool WgSolidBatch::draw(WgSceneTask* sceneTask, WgImage* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList)
-{
-    if (!eligible(rdata, blendMethod)) return false;
-
-    if (type != Type::Picture || !appendable(this->sceneTask, task, viewport, sceneTask, rdata, renderTaskList) ||
-        static_cast<WgImage*>(first)->bindGroup != rdata->bindGroup ||
-        static_cast<WgImage*>(first)->setting.settings.options.vec[3] != rdata->setting.settings.options.vec[3]) {
-        task = emitSingle(sceneTask, rdata, renderTaskList);
-        this->sceneTask = sceneTask;
-        first = rdata;
-        viewport = rdata->viewport;
-        type = Type::Picture;
-        batched = false;
-        return true;
+    if (match.promoted) {
+        auto oldTask = static_cast<WgPaintTask*>(match.task);
+        auto batchTask = new WgImageBatchTask(static_cast<WgImage*>(oldTask->renderPaint), rdata);
+        sceneTask->children[match.taskIndex] = batchTask;
+        _replaceTask(renderTaskList, oldTask, batchTask);
+        delete oldTask;
+        scheduler.bindTask(match, batchTask);
+    } else {
+        static_cast<WgImageBatchTask*>(match.task)->images.push(rdata);
     }
-
-    if (!batched) {
-        task = promote(sceneTask, task, new WgImageBatchTask(static_cast<WgImage*>(first), rdata), renderTaskList);
-        batched = true;
-    } else static_cast<WgImageBatchTask*>(task)->images.push(rdata);
     return true;
 }

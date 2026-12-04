@@ -162,8 +162,11 @@ GlStencilCoverTask::GlStencilCoverTask(GlRenderTask* stencil, GlRenderTask* cove
 
 GlStencilCoverTask::~GlStencilCoverTask()
 {
+    for (auto& item : items)
+        delete (item.cover);
     for (auto& p : stencilTasks) delete (p);
     for (auto& p : coverTasks) delete (p);
+    items.clear();
     stencilTasks.clear();
     coverTasks.clear();
 }

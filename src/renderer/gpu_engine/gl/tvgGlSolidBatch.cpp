@@ -22,12 +22,103 @@
 
 #include "tvgGlRenderer.h"
 
+struct GlSolidBatchTask : GlRenderTask
+{
+    struct Item
+    {
+        const GlGeometry* geometry;
+        RenderColor color;
+    };
+
+    Array<Item> items;
+    GLuint texId = 0;
+    uint8_t opacity = 0;
+    bool isImage = false;
+
+    GlSolidBatchTask(GlProgram* program, BlendMethod blendMethod) :
+        GlRenderTask(program, blendMethod) {}
+
+    void stage(GlStageBuffer& gpuBuffer) override
+    {
+        if (items.empty()) return;
+
+        if (isImage) {
+            addBindResource(GlBindingResource{
+                1,
+                GlShaderUniformBlock::ColorInfo,
+                gpuBuffer.getBufferId(),
+                gpuBuffer.getImageOpacityOffset(opacity),
+                sizeof(GlImageOpacityBlock),
+            });
+            addBindResource(GlBindingResource{0, texId, GlShaderUniform::Texture});
+        }
+
+        if (items.count == 1) {
+            items[0].geometry->draw(this, &gpuBuffer, isImage ? RenderUpdateFlag::Image : RenderUpdateFlag::Color);
+            if (!isImage) {
+                const auto& c = items[0].color;
+                setVertexColor(c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f);
+            }
+            items.clear();
+            return;
+        }
+
+        uint32_t totalPoints = 0;
+        uint32_t totalIndices = 0;
+        for (auto& item : items) {
+            const auto& fill = item.geometry->fill;
+            totalPoints += fill.vertex.count;
+            totalIndices += fill.index.count;
+        }
+
+        Point* vDst = nullptr;
+        auto vertexOffset = gpuBuffer.reserveVertex(totalPoints * sizeof(Point), reinterpret_cast<void**>(&vDst));
+        uint32_t* iDst = nullptr;
+        auto indexOffset = gpuBuffer.reserveIndex(totalIndices * sizeof(uint32_t), reinterpret_cast<void**>(&iDst));
+        tvg::RGBA* cDst = nullptr;
+        uint32_t colorOffset = 0;
+        if (!isImage) {
+            colorOffset = gpuBuffer.reserveAux(totalPoints * sizeof(tvg::RGBA), reinterpret_cast<void**>(&cDst));
+        }
+
+        uint32_t baseVertex = 0;
+        for (auto& item : items) {
+            const auto& fill = item.geometry->fill;
+            if (fill.vertex.count > 0) {
+                memcpy(vDst, fill.vertex.data, fill.vertex.count * sizeof(Point));
+                vDst += fill.vertex.count;
+            }
+            for (uint32_t i = 0; i < fill.index.count; ++i) {
+                iDst[i] = fill.index[i] + baseVertex;
+            }
+            iDst += fill.index.count;
+            if (isImage) {
+                baseVertex += fill.vertex.count / 2;
+            } else {
+                for (uint32_t i = 0; i < fill.vertex.count; ++i) {
+                    cDst[i] = {item.color.r, item.color.g, item.color.b, item.color.a};
+                }
+                cDst += fill.vertex.count;
+                baseVertex += fill.vertex.count;
+            }
+        }
+
+        if (isImage) {
+            addVertexLayout(GlVertexLayout{0, 2, 2 * sizeof(Point), vertexOffset, GL_FLOAT, GL_FALSE, gpuBuffer.getBufferId()});
+            addVertexLayout(GlVertexLayout{1, 2, 2 * sizeof(Point), vertexOffset + sizeof(Point), GL_FLOAT, GL_FALSE, gpuBuffer.getBufferId()});
+        } else {
+            addVertexLayout(GlVertexLayout{0, 2, sizeof(Point), vertexOffset, GL_FLOAT, GL_FALSE, gpuBuffer.getBufferId()});
+            addVertexLayout(GlVertexLayout{1, 4, sizeof(tvg::RGBA), colorOffset, GL_UNSIGNED_BYTE, GL_TRUE, gpuBuffer.getAuxBufferId()});
+        }
+        setDrawRange(indexOffset, totalIndices);
+        items.clear();
+    }
+};
+
 void GlSolidBatch::draw(GlRenderer& renderer, GlShape& shape, const RenderColor& color, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds)
 {
     auto buffer = &shape.geometry.fill;
-    auto vertexCount = buffer->vertex.count;
-    auto indexCount = buffer->index.count;
-    if (vertexCount == 0 || indexCount == 0) return;
+    if (buffer->vertex.count == 0 || buffer->index.count == 0) return;
 
     auto batchColor = color;
     batchColor.a = MULTIPLY(color.a, shape.opacity);
@@ -44,6 +135,9 @@ void GlSolidBatch::draw(GlRenderer& renderer, GlShape& shape, const RenderColor&
 
 void GlSolidBatch::draw(GlRenderer& renderer, GlImage& image, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds)
 {
+    auto buffer = &image.geometry.fill;
+    if (buffer->vertex.count == 0 || buffer->index.count == 0) return;
+
     DrawData data = {
         &image.geometry,
         renderer.mPrograms[GlRenderer::RT_Image],
@@ -59,125 +153,37 @@ void GlSolidBatch::draw(GlRenderer& renderer, const DrawData& data, int32_t dept
 {
     auto pass = renderer.currentPass();
     auto buffer = &data.geometry->fill;
-    auto vertexCount = (data.flag == RenderUpdateFlag::Image) ? buffer->vertex.count / 2 : buffer->vertex.count;
-    auto indexCount = buffer->index.count;
-
-    if (!appendable(pass, data, viewBounds) || task->blendMethod != renderer.mBlendMethod) {
-        emit(renderer, pass, data, depth, viewRegion, viewBounds, vertexCount, indexCount);
-        return;
-    }
-
-    if (task->vertexLayout.count == 1) {
-        promote(renderer, data, depth, viewRegion, vertexCount, indexCount);
-        return;
-    }
-
-    append(renderer, data, depth, viewRegion, vertexCount, indexCount);
-}
-
-bool GlSolidBatch::appendable(const GlRenderPass* pass, const DrawData& data, const RenderRegion& viewBounds) const
-{
-    if (!task || pass->lastTask() != task) return false;
-    if (task->program != data.program) return false;
-    if (!(this->viewBounds == viewBounds)) return false;
-    if (data.flag == RenderUpdateFlag::Image && (texId != data.texId || opacity != data.opacity)) return false;
-    return true;
-}
-
-void GlSolidBatch::emit(GlRenderer& renderer, GlRenderPass* pass, const DrawData& data, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds, uint32_t vertexCount, uint32_t indexCount)
-{
-    auto drawTask = new GlRenderTask(data.program, renderer.mBlendMethod);
-    drawTask->setViewMatrix(pass->getViewMatrix());
-    drawTask->setDrawDepth(depth);
-
-    if (data.flag == RenderUpdateFlag::Image) {
-        drawTask->addBindResource(GlBindingResource{
-            1,
-            GlShaderUniformBlock::ColorInfo,
-            renderer.mGpuBuffer.getBufferId(),
-            renderer.mGpuBuffer.getImageOpacityOffset(static_cast<uint8_t>(data.opacity)),
-            sizeof(GlImageOpacityBlock),
-        });
-    }
-
-    data.geometry->draw(drawTask, &renderer.mGpuBuffer, data.flag);
-
-    if (data.flag == RenderUpdateFlag::Image) {
-        drawTask->addBindResource(GlBindingResource{0, data.texId, GlShaderUniform::Texture});
-    } else {
-        drawTask->setVertexColor(data.color.r / 255.f, data.color.g / 255.f, data.color.b / 255.f, data.color.a / 255.f);
-    }
-
+    auto isImage = (data.flag == RenderUpdateFlag::Image);
     auto viewport = viewRegion;
     viewport.intersect(viewBounds);
-    drawTask->setViewport(viewport);
-    pass->addRenderTask(drawTask);
 
-    task = drawTask;
-    this->viewBounds = viewBounds;
-    color = data.color;
-    this->vertexCount = vertexCount;
-    texId = data.texId;
-    opacity = data.opacity;
-}
-
-void GlSolidBatch::appendGeometry(GlRenderer& renderer, const DrawData& data)
-{
-    auto buffer = &data.geometry->fill;
-    renderer.mGpuBuffer.push(buffer->vertex.data, buffer->vertex.count * sizeof(Point));
-
-    uint32_t* indices = nullptr;
-    renderer.mGpuBuffer.reserveIndex(buffer->index.count * sizeof(uint32_t), reinterpret_cast<void**>(&indices));
-    buildIndices(indices, buffer, this->vertexCount);
-}
-
-void GlSolidBatch::promote(GlRenderer& renderer, const DrawData& data, int32_t depth, const RenderRegion& viewRegion, uint32_t vertexCount, uint32_t indexCount)
-{
-    appendGeometry(renderer, data);
-
-    tvg::RGBA* colors = nullptr;
-    auto totalVertexCount = this->vertexCount + vertexCount;
-    auto colorOffset = renderer.mGpuBuffer.reserveAux(totalVertexCount * sizeof(tvg::RGBA), reinterpret_cast<void**>(&colors));
-    buildColors(colors, this->vertexCount, color);
-    buildColors(colors + this->vertexCount, vertexCount, data.color);
-
-    task->addVertexLayout(GlVertexLayout{1, 4, sizeof(tvg::RGBA), colorOffset, GL_UNSIGNED_BYTE, GL_TRUE, renderer.mGpuBuffer.getAuxBufferId()});
-    commit(depth, viewRegion, vertexCount, indexCount);
-}
-
-void GlSolidBatch::append(GlRenderer& renderer, const DrawData& data, int32_t depth, const RenderRegion& viewRegion, uint32_t vertexCount, uint32_t indexCount)
-{
-    appendGeometry(renderer, data);
-
-    if (data.flag == RenderUpdateFlag::Color) {
-        tvg::RGBA* colors = nullptr;
-        renderer.mGpuBuffer.reserveAux(vertexCount * sizeof(tvg::RGBA), reinterpret_cast<void**>(&colors));
-        buildColors(colors, vertexCount, data.color);
+    GpuBatchRequest req = {
+        {viewBounds, isImage ? uintptr_t(data.texId) : uintptr_t(0), isImage ? GpuBatchKind::Image : GpuBatchKind::Solid, renderer.mBlendMethod, 0, isImage ? static_cast<uint8_t>(data.opacity) : uint8_t(255)},
+        viewport,
+        buffer->vertex.count,
+        buffer->index.count,
+        false,
+        pass->getViewport().sh() > pass->getViewport().sw(),
+    };
+    auto match = renderer.mBatchScheduler.schedule(pass, pass->taskData(), pass->taskCount(), req);
+    if (match.matched) {
+        auto task = static_cast<GlSolidBatchTask*>(match.task);
+        task->items.push({data.geometry, data.color});
+        task->setDrawDepth(depth);
+        auto mergedVp = task->viewport;
+        mergedVp.add(viewport);
+        task->setViewport(mergedVp);
+        return;
     }
 
-    commit(depth, viewRegion, vertexCount, indexCount);
-}
-
-void GlSolidBatch::commit(int32_t depth, const RenderRegion& viewRegion, uint32_t vertexCount, uint32_t indexCount)
-{
-    this->vertexCount += vertexCount;
-    task->setDrawRange(task->indexOffset, task->indexCnt + indexCount);
+    auto task = new GlSolidBatchTask(data.program, renderer.mBlendMethod);
+    task->setViewMatrix(pass->getViewMatrix());
     task->setDrawDepth(depth);
-
-    auto viewport = task->viewport;
-    viewport.add(viewRegion);
-    viewport.intersect(viewBounds);
     task->setViewport(viewport);
-}
-
-void GlSolidBatch::buildColors(tvg::RGBA* out, uint32_t count, const RenderColor& color)
-{
-    for (uint32_t i = 0; i < count; ++i)
-        out[i] = {color.r, color.g, color.b, color.a};
-}
-
-void GlSolidBatch::buildIndices(uint32_t* out, const GlGeometryBuffer* src, uint32_t baseVertex)
-{
-    for (uint32_t i = 0; i < src->index.count; ++i)
-        out[i] = src->index[i] + baseVertex;
+    task->texId = data.texId;
+    task->opacity = static_cast<uint8_t>(data.opacity);
+    task->isImage = isImage;
+    task->items.push({data.geometry, data.color});
+    pass->addRenderTask(task);
+    renderer.mBatchScheduler.bindTask(match, task);
 }

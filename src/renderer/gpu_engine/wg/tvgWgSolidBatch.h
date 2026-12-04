@@ -23,19 +23,16 @@
 #ifndef _TVG_WG_SOLID_BATCH_H_
 #define _TVG_WG_SOLID_BATCH_H_
 
+#include "tvgGpuCommon.h"
 #include "tvgWgRenderTask.h"
 
 struct WgSolidBatch
 {
-    bool draw(WgSceneTask* sceneTask, WgShape* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList);
-    bool draw(WgSceneTask* sceneTask, WgImage* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList);
-
-    WgSceneTask* sceneTask{};
-    WgRenderTask* task{};
-    WgPaint* first{};
-    RenderRegion viewport{};
-    Type type = Type::Undefined;
-    bool batched{};
+    static bool clipBounds(const BBox& bbox, const RenderRegion& viewport, RenderRegion& bounds);
+    static bool imageBounds(const WgImage* rdata, RenderRegion& bounds);
+    static void drawShapeBatch(GpuBatchScheduler& scheduler, WgSceneTask* sceneTask, WgShape* rdata, const GpuBatchRequest& req, bool stencilBatch, Array<WgRenderTask*>& renderTaskList);
+    static bool draw(GpuBatchScheduler& scheduler, WgSceneTask* sceneTask, WgShape* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList);
+    static bool draw(GpuBatchScheduler& scheduler, WgSceneTask* sceneTask, WgImage* rdata, BlendMethod blendMethod, Array<WgRenderTask*>& renderTaskList);
 };
 
 #endif  // _TVG_WG_SOLID_BATCH_H_

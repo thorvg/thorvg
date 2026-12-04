@@ -39,6 +39,8 @@ struct GlRenderPass
     GlRenderTask* takeLastTask() { return mTasks.empty() ? nullptr : mTasks.pick(); }
     bool isEmpty() const { return fbo == nullptr; }
     GlRenderTask* lastTask() const { return mTasks.empty() ? nullptr : mTasks.last(); }
+    void* const* taskData() const { return reinterpret_cast<void* const*>(mTasks.data); }
+    uint32_t taskCount() const { return mTasks.count; }
     GLuint getFboId() { return fbo->fbo; }
     GLuint getTextureId() { return fbo->colorTex; }
     const RenderRegion& getViewport() const { return fbo->viewport; }
@@ -49,11 +51,12 @@ struct GlRenderPass
     void setDrawDepth(int32_t depth) { mDrawDepth = depth; }
 
     template<class T>
-    T* endRenderPass(GlProgram* program, GLuint targetFbo)
+    T* endRenderPass(GlProgram* program, GLuint targetFbo, GlStageBuffer& gpuBuffer)
     {
         int32_t maxDepth = mDrawDepth + 1;
 
         for (uint32_t i = 0; i < mTasks.count; i++) {
+            mTasks[i]->stage(gpuBuffer);
             mTasks[i]->normalizeDrawDepth(maxDepth);
         }
 
