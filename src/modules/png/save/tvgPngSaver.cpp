@@ -32,7 +32,7 @@
 
 void PngSaver::run(TVG_UNUSED unsigned tid)
 {
-    if (!pngEncode(path, buffer, size[0], size[1], cs)) TVGERR("PNG_SAVER", "Failed png encoding");
+    if (!pngEncode(path, buffer, size[0], size[1], cs, quality)) TVGERR("PNG_SAVER", "Failed png encoding");
 }
 
 // Rasterize on the caller thread: in run(), the rendering tasks could wait for the very worker that runs this saver.
@@ -126,7 +126,7 @@ bool PngSaver::close()
     return true;
 }
 
-bool PngSaver::save(Paint* paint, Paint* bg, const char* filename, TVG_UNUSED uint32_t quality)
+bool PngSaver::save(Paint* paint, Paint* bg, const char* filename, uint32_t quality)
 {
     close();
 
@@ -150,6 +150,7 @@ bool PngSaver::save(Paint* paint, Paint* bg, const char* filename, TVG_UNUSED ui
     Paint::rel(paint);
 
     this->path = duplicate(filename);
+    this->quality = quality;
 
     TaskScheduler::request(this);
 

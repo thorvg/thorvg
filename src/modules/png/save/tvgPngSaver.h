@@ -41,6 +41,7 @@ private:
     uint32_t* buffer = nullptr;
     char* path = nullptr;
     uint32_t size[2] = {0, 0};
+    uint32_t quality = 100;
     ColorSpace cs = ColorSpace::ABGR8888S;
 
     bool rasterize(SwCanvas* canvas, Paint* paint, Paint* bg);

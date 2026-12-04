@@ -2903,6 +2903,7 @@ struct TVG_API Saver
      * @note Saving can be asynchronous if the assigned thread number is greater than zero. To guarantee the saving is done, call sync() afterwards.
      * @note When saving to a PNG file (the CPU engine is required), the paint is rasterized in its bounding box, which is also the size of the image.
      *       The background is drawn in the same coordinate space as the paint. The alpha channel is dropped if every pixel of the image is opaque.
+     *       A @p quality of @c 0 skips the compression.
      * @see Saver::sync()
      *
      * @since 0.5

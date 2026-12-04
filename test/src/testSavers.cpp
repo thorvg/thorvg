@@ -132,12 +132,12 @@ TEST_CASE("Save a translucent shape with a background into png", "[tvgSavers]")
         REQUIRE(saver);
         REQUIRE(saver->background(bg) == Result::Success);
 
-        // The background is kept for every saving.
-        for (int i = 0; i < 2; ++i) {
+        // The background is kept for every saving, with and without the compression.
+        for (auto quality : {100u, 0u}) {
             auto shape = Shape::gen();
             REQUIRE(shape->appendCircle(50, 50, 40, 30) == Result::Success);
             REQUIRE(shape->fill(0, 128, 255, 128) == Result::Success);
-            REQUIRE(saver->save(shape, TEST_DIR "/test_saved.png") == Result::Success);
+            REQUIRE(saver->save(shape, TEST_DIR "/test_saved.png", quality) == Result::Success);
             REQUIRE(saver->sync() == Result::Success);
 
 #ifdef THORVG_PNG_LOADER_SUPPORT
