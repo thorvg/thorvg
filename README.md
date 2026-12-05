@@ -595,13 +595,11 @@ ThorVG stands as a purely open-source initiative. We are grateful to the individ
 ## Partners
 Corporate partners collaborate with ThorVG through development, integration, and strategic initiatives that help advance the project.
 <br />
-<br />
 <p align="center", href="https://www.lottiefiles.com">
   <a href="https://www.lottiefiles.com">
   <img width="250" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_lottiefiles.jpg"  alt="LottieFiles">
   </a>
 </p>
-<br />
 We also recognize previous partners whose contributions have played an important role in ThorVG’s growth.
 <br />
 <br />
@@ -619,16 +617,9 @@ Interested in partnering with ThorVG? We welcome opportunities for commercial in
 We sincerely thank the organizations that have supported ThorVG throughout its journey. Their generous contributions have played an important role in shaping ThorVG into a high-performance, accessible graphics engine built for real-world production.
 <br/>
 <br/>
-
-<p align="center", href="https://www.lottiefiles.com">
-  <a href="https://www.lottiefiles.com">
-  <img width="250" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_lottiefiles.jpg"  alt="LottieFiles">
-  </a>
-</p>
-<p align="center", href="https://paragraphic.design/">
-  <a href="https://paragraphic.design/">
-  <img width="250" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/sponsor_paragraphic.png"  alt="Paragraphic">
-  </a>
+<p align="center">
+  <a href="https://www.lottiefiles.com"><img width="225" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_lottiefiles.jpg"  alt="LottieFiles"></a>
+  <a href="https://paragraphic.design/"><img width="225" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/sponsor_paragraphic.png"  alt="Paragraphic"></a>
 </p>
 <br/>
 ThorVG is committed to remaining open, accessible, and community-driven. Sponsorship plays a vital role in sustaining its long-term development, accelerating technical innovation, and growing its ecosystem. Your support is always welcome and greatly appreciated through any of the following channels!
