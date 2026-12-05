@@ -601,13 +601,9 @@ Corporate partners collaborate with ThorVG through development, integration, and
   <img width="250" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_lottiefiles.jpg"  alt="LottieFiles">
   </a>
 </p>
-<br />
-We also recognize previous partners whose contributions have played an important role in ThorVG’s growth.
-<br />
-<br />
 <p align="center", href="https://wwww.samsung.com">
   <a href="https://www.samsung.com">
-  <img width="180" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_samsung.jpg"  alt="Samsung">
+  <img width="250" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_samsung.jpg"  alt="Samsung">
   </a>
 </p>
 
