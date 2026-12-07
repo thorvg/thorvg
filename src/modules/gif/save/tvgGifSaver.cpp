@@ -92,7 +92,6 @@ GifSaver::~GifSaver()
     close();
 }
 
-
 bool GifSaver::close()
 {
     this->done();
@@ -113,15 +112,7 @@ bool GifSaver::close()
     return true;
 }
 
-
-bool GifSaver::save(TVG_UNUSED Paint* paint, TVG_UNUSED Paint* bg, TVG_UNUSED const char* filename, TVG_UNUSED uint32_t quality)
-{
-    TVGLOG("GIF_SAVER", "Paint is not supported.");
-    return false;
-}
-
-
-bool GifSaver::save(Animation* animation, Paint* bg, const char* filename, TVG_UNUSED uint32_t quality, uint32_t fps)
+Result GifSaver::save(Animation* animation, Paint* bg, const char* filename, TVG_UNUSED uint32_t quality, uint32_t fps)
 {
     close();
 
@@ -133,13 +124,14 @@ bool GifSaver::save(Animation* animation, Paint* bg, const char* filename, TVG_U
     if (x < 0) vsize[0] += x;
     if (y < 0) vsize[1] += y;
 
-    if (vsize[0] < FLOAT_EPSILON || vsize[1] < FLOAT_EPSILON) {
+    if (vsize[0] < 1.0f || vsize[1] < 1.0f) {
         TVGLOG("GIF_SAVER", "Saving animation(%p) has zero view size.", animation);
-        return false;
+        return Result::InsufficientCondition;
     }
 
-    if (!filename) return false;
-    this->path = duplicate(filename);
+    if (!filename) return Result::InvalidArguments;
+    path = duplicate(filename);
+    if (!path) return Result::FailedAllocation;
 
     this->animation = animation;
 
@@ -151,5 +143,5 @@ bool GifSaver::save(Animation* animation, Paint* bg, const char* filename, TVG_U
 
     TaskScheduler::request(this);
 
-    return true;
+    return Result::Success;
 }
