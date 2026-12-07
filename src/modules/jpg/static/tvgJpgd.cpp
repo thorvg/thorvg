@@ -773,7 +773,7 @@ bool jpeg_decoder::stop_decoding(jpgd_status status)
 #else
     m_error_code = JPGD_FAILED;
 #endif
-    free_all_blocks();
+    m_eof_flag = true;
     return false;
 }
 
@@ -824,6 +824,7 @@ bool jpeg_decoder::prep_in_buffer()
     m_in_buf_left = 0;
     m_pIn_buf_ofs = m_in_buf;
     if (m_eof_flag) return true;
+    if (!m_pStream) return stop_decoding(JPGD_STREAM_READ);
 
     do {
         auto bytes_read = m_pStream->read(m_in_buf + m_in_buf_left, JPGD_IN_BUF_SIZE - m_in_buf_left, &m_eof_flag);
@@ -1679,7 +1680,8 @@ int jpeg_decoder::decode(uint8_t* dst)
         if (m_progressive_flag) load_next_row();
         else if (!decode_next_row()) return JPGD_FAILED;
         // Find the EOI marker if that was the last row.
-        if (m_total_lines_left <= m_max_mcu_y_size) find_eoi();
+        if (!m_error_code && (m_total_lines_left <= m_max_mcu_y_size)) find_eoi();
+        if (m_error_code) return JPGD_FAILED;
         m_mcu_lines_left = m_max_mcu_y_size;
     }
 
@@ -1911,8 +1913,7 @@ int jpeg_decoder::init_scan()
     if (!locate_sos_marker()) return false;
 
     calc_mcu_block_order();
-    check_huff_tables();
-    if (!check_quant_tables()) return false;
+    if (!check_huff_tables() || !check_quant_tables()) return false;
 
     memset(m_last_dc_val, 0, m_comps_in_frame * sizeof(uint32_t));
 
@@ -2273,7 +2274,7 @@ bool jpeg_decoder::decode_start()
 void jpeg_decoder::decode_init(jpeg_decoder_stream *pStream)
 {
     init(pStream);
-    locate_sof_marker();
+    if (!m_error_code) locate_sof_marker();
 }
 
 
@@ -2287,7 +2288,7 @@ int jpeg_decoder::begin_decoding()
 {
     if (m_ready_flag) return JPGD_SUCCESS;
     if (m_error_code) return JPGD_FAILED;
-    if (!decode_start()) return JPGD_FAILED;
+    if (!decode_start() || m_error_code) return JPGD_FAILED;
     m_ready_flag = true;
 
     return JPGD_SUCCESS;
