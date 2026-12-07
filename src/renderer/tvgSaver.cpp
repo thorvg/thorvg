@@ -102,18 +102,19 @@ Result Saver::save(Paint* paint, const char* filename, uint32_t quality) noexcep
         return Result::InsufficientCondition;
     }
 
+    auto ret = Result::NonSupport;
+
     if (auto saveModule = _find(filename)) {
-        if (saveModule->save(paint, IMPL->bg, filename, quality)) {
+        ret = saveModule->save(paint, IMPL->bg, filename, quality);
+        if (ret == Result::Success) {
             IMPL->saveModule = saveModule;
             return Result::Success;
         } else {
-            Paint::rel(paint);
             delete(saveModule);
-            return Result::Unknown;
         }
     }
     Paint::rel(paint);
-    return Result::NonSupport;
+    return ret;
 }
 
 Result Saver::background(Paint* paint) noexcept
@@ -145,18 +146,19 @@ Result Saver::save(Animation* animation, const char* filename, uint32_t quality,
         return Result::InsufficientCondition;
     }
 
+    auto ret = Result::NonSupport;
+
     if (auto saveModule = _find(filename)) {
-        if (saveModule->save(animation, IMPL->bg, filename, quality, fps)) {
+        ret = saveModule->save(animation, IMPL->bg, filename, quality, fps);
+        if (ret == Result::Success) {
             IMPL->saveModule = saveModule;
             return Result::Success;
         } else {
-            if (remove) delete(animation);
             delete(saveModule);
-            return Result::Unknown;
         }
     }
     if (remove) delete(animation);
-    return Result::NonSupport;
+    return ret;
 }
 
 Result Saver::sync() noexcept

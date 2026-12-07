@@ -33,8 +33,8 @@ struct GifSaver : SaveModule, Task
 {
     ~GifSaver();
 
-    bool save(Paint* paint, Paint* bg, const char* filename, uint32_t quality) override;
-    bool save(Animation* animation, Paint* bg, const char* filename, uint32_t quality, uint32_t fps) override;
+    using SaveModule::save;
+    Result save(Animation* animation, Paint* bg, const char* filename, uint32_t quality, uint32_t fps) override;
     bool close() override;
 
 private:
