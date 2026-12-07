@@ -37,7 +37,7 @@ GifDecoder::~GifDecoder()
     tvg::free(output);
 }
 
-void GifDecoder::readLogicalScreenDescriptor()
+bool GifDecoder::readLogicalScreenDescriptor()
 {
     width = readWord();
     height = readWord();
@@ -47,7 +47,8 @@ void GifDecoder::readLogicalScreenDescriptor()
     readByte();  // pixel aspect ratio
     readColorTable(gPalette, gPaletteSize, packed);
 
-    output = tvg::malloc<uint32_t>(width * height * sizeof(uint32_t));
+    output = tvg::malloc<uint32_t>(static_cast<size_t>(width) * height * sizeof(uint32_t));
+    return output != nullptr;
 }
 
 void GifDecoder::readColorTable(uint8_t*& palette, uint32_t& size, uint8_t packed)
@@ -434,9 +435,8 @@ bool GifDecoder::load(const char* data, uint32_t size, ColorSpace cs)
     pos += 3;
     if (memcmp(data + pos, "87a", 3) && memcmp(data + pos, "89a", 3)) return false;
     pos += 3;
-    readLogicalScreenDescriptor();
 
-    return parseBlocks() && !frames.empty();
+    return readLogicalScreenDescriptor() && parseBlocks() && !frames.empty();
 }
 
 bool GifDecoder::parseBlocks()

@@ -73,7 +73,7 @@ private:
         return low | (high << 8);
     }
 
-    void readLogicalScreenDescriptor();
+    bool readLogicalScreenDescriptor();
     void readColorTable(uint8_t*& palette, uint32_t& size, uint8_t packed);
     uint32_t lzwDecode(const uint8_t* data, uint32_t size, uint8_t* output, uint32_t outputSize, uint8_t minCodeSize);
     void blitFrame(const GifFrame& frame);
