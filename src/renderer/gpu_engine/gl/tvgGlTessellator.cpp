@@ -122,11 +122,11 @@ void Stroker::cap()
 }
 
 
-void Stroker::lineTo(const Point& curr)
+bool Stroker::lineTo(const Point& curr, bool internalJoin)
 {
     auto dir = (curr - mState.prevPt);
     auto len = length(dir);
-    if (tvg::zero(len) || !std::isfinite(len)) return;
+    if (tvg::zero(len) || !std::isfinite(len)) return false;
     dir *= 1.0f / len;
     if (overlapFree) {
         if (mState.firstLength == 0.0f) overlapFree &= !mProbe.contourHasEdges;
@@ -160,7 +160,7 @@ void Stroker::lineTo(const Point& curr)
         mState.firstPtDir = dir;
         mState.firstLength = len;
         mState.firstIndex = ia;
-    } else join(dir, len, ia);
+    } else join(dir, len, ia, internalJoin);
     mState.prevPtDir = dir;
     mState.prevPt = curr;
     mState.prevLength = len;
@@ -175,6 +175,7 @@ void Stroker::lineTo(const Point& curr)
     mLeftTop.y = std::min(mLeftTop.y, std::min(std::min(a.y, b.y), std::min(c.y, d.y)));
     mRightBottom.x = std::max(mRightBottom.x, std::max(std::max(a.x, b.x), std::max(c.x, d.x)));
     mRightBottom.y = std::max(mRightBottom.y, std::max(std::max(a.y, b.y), std::max(c.y, d.y)));
+    return true;
 }
 
 
@@ -183,25 +184,13 @@ void Stroker::cubicTo(const Point& cnt1, const Point& cnt2, const Point& end)
     Bezier curve{ mState.prevPt, cnt1, cnt2, end };
 
     auto count = curve.segments(mQualityScale);
-    // Each segment emits a quad (8 floats, 6 indices). Reserve the fixed join
-    // costs as well; round joins stay dynamic because their arc count varies.
-    auto joinCount = count - ((mState.firstLength == 0.0f) ? 1u : 0u);
-    auto vertexCount = count * 4u;
-    auto indexCount = count * 6u;
-    if (mJoin == StrokeJoin::Bevel) {
-        vertexCount += joinCount * 3u;
-        indexCount += joinCount * 3u;
-    } else if (mJoin == StrokeJoin::Miter) {
-        vertexCount += joinCount * 4u;
-        indexCount += joinCount * 6u;
-    }
-    mBuffer->vertex.grow(vertexCount);
-    mBuffer->index.grow(indexCount);
+    mBuffer->vertex.grow(count * 7u + 1u);
+    mBuffer->index.grow(count * 9u + 3u);
 
     auto step = 1.f / count;
-
+    auto internalJoin = false;
     for (uint32_t i = 1; i <= count; ++i) {
-        lineTo(curve.at(step * i));
+        if (lineTo(curve.at(step * i), internalJoin)) internalJoin = true;
     }
 }
 
@@ -225,16 +214,16 @@ void Stroker::close()
 }
 
 
-void Stroker::join(const Point& dir, float len, uint32_t index)
+void Stroker::join(const Point& dir, float len, uint32_t index, bool internalJoin)
 {
     auto turn = cross(mState.prevPtDir, dir);
 
     if (tvg::zero(turn)) {
         overlapFree &= mState.prevPtDir.x == dir.x && mState.prevPtDir.y == dir.y;
         if (mState.prevPtDir == dir) return;      // check is same direction
-        if (mJoin != StrokeJoin::Round) return;   // opposite direction
+        if (!internalJoin && mJoin != StrokeJoin::Round) return;   // opposite direction
 
-        round(mState.prevPt, dir);
+        round(mState.prevPt, internalJoin ? mState.prevPtDir : dir);
 
     } else {
         auto normal = Point{-dir.y, dir.x};
@@ -263,8 +252,9 @@ void Stroker::join(const Point& dir, float len, uint32_t index)
         }
         overlapFree &= trimmed;
 
-        if (mJoin == StrokeJoin::Miter) miter(prevJoin, currJoin, mState.prevPt, apex);
-        else if (mJoin == StrokeJoin::Bevel) bevel(prevJoin, currJoin, apex);
+        auto style = internalJoin ? gpuCubicJoin(mState.prevPtDir, dir, radius() * mQualityScale) : mJoin;
+        if (style == StrokeJoin::Miter) miter(prevJoin, currJoin, mState.prevPt, apex);
+        else if (style == StrokeJoin::Bevel) bevel(prevJoin, currJoin, apex);
         else round(prevJoin, currJoin, mState.prevPt, apex);
     }
 }

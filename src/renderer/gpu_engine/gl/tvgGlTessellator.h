@@ -50,10 +50,10 @@ struct Stroker
 private:
     float radius() const { return mWidth * 0.5f; }
     void cap();
-    void lineTo(const Point& curr);
+    bool lineTo(const Point& curr, bool internalJoin = false);
     void cubicTo(const Point& cnt1, const Point& cnt2, const Point& end);
     void close();
-    void join(const Point& dir, float len, uint32_t index);
+    void join(const Point& dir, float len, uint32_t index, bool internalJoin = false);
     void round(const Point& prev, const Point& curr, const Point& center, const Point& apex);
     void miter(const Point& prev, const Point& curr, const Point& center, const Point& apex);
     void bevel(const Point& prev, const Point& curr, const Point& apex);

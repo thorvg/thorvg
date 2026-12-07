@@ -53,9 +53,8 @@ Matrix gpuConicTransform(const Point& center, float angle)
 uint32_t gpuArcSegmentsCnt(float arcAngle, float pixelRadius)
 {
     if (pixelRadius < FLOAT_EPSILON) return 2;
-    static constexpr auto PX_TOLERANCE = 0.25f;
     // Sagitta-based formula Approximation: 1 - cos(θ/2) ≈ (θ/2)²/2, so θ ≈ 2 * sqrt(2 * s/r)
-    auto segmentAngle = 2.0f * sqrtf(2.0f * PX_TOLERANCE / pixelRadius);
+    auto segmentAngle = 2.0f * sqrtf(2.0f * GPU_ARC_TOLERANCE / pixelRadius);
     return static_cast<uint32_t>(ceilf(fabsf(arcAngle) / segmentAngle)) + 1;
 }
 

@@ -112,11 +112,11 @@ void WgStroker::cap()
 }
 
 
-void WgStroker::lineTo(const Point& curr)
+bool WgStroker::lineTo(const Point& curr, bool internalJoin)
 {
     auto dir = (curr - mState.prevPt);
     auto len = length(dir);
-    if (tvg::zero(len)) return;
+    if (tvg::zero(len)) return false;
     dir *= 1.0f / len;
     if (overlapFree) {
         if (mState.firstLength == 0.0f) overlapFree &= !mProbe.contourHasEdges;
@@ -154,7 +154,7 @@ void WgStroker::lineTo(const Point& curr)
         mState.firstPtDir = dir;
         mState.firstLength = len;
         mState.firstIndex = ia;
-    } else join(dir, len, ia);
+    } else join(dir, len, ia, internalJoin);
     mState.prevPtDir = dir;
     mState.prevPt = curr;
     mState.prevLength = len;
@@ -169,6 +169,7 @@ void WgStroker::lineTo(const Point& curr)
     mLeftTop.y = std::min(mLeftTop.y, std::min(std::min(a.y, b.y), std::min(c.y, d.y)));
     mRightBottom.x = std::max(mRightBottom.x, std::max(std::max(a.x, b.x), std::max(c.x, d.x)));
     mRightBottom.y = std::max(mRightBottom.y, std::max(std::max(a.y, b.y), std::max(c.y, d.y)));
+    return true;
 }
 
 
@@ -177,9 +178,9 @@ void WgStroker::cubicTo(const Point& cnt1, const Point& cnt2, const Point& end)
     Bezier curve {mState.prevPt, cnt1, cnt2, end};
     auto count = curve.segments(mQualityScale);
     auto step = 1.f / count;
-
-    for (uint32_t i = 1; i <= count; i++) {
-        lineTo(curve.at(step * i));
+    auto internalJoin = false;
+    for (uint32_t i = 1; i <= count; ++i) {
+        if (lineTo(curve.at(step * i), internalJoin)) internalJoin = true;
     }
 }
 
@@ -201,16 +202,16 @@ void WgStroker::close()
     mState.prevPt = mState.firstPt;
 }
 
-void WgStroker::join(const Point& dir, float len, uint32_t index)
+void WgStroker::join(const Point& dir, float len, uint32_t index, bool internalJoin)
 {
     auto turn = cross(mState.prevPtDir, dir);
 
     if (tvg::zero(turn)) {
         overlapFree &= mState.prevPtDir.x == dir.x && mState.prevPtDir.y == dir.y;
         if (mState.prevPtDir == dir) return;      // check is same direction
-        if (mJoin != StrokeJoin::Round) return;   // opposite direction
+        if (!internalJoin && mJoin != StrokeJoin::Round) return;   // opposite direction
 
-        round(mState.prevPt, dir);
+        round(mState.prevPt, internalJoin ? mState.prevPtDir : dir);
 
     } else {
         auto normal = Point{-dir.y, dir.x};
@@ -236,8 +237,9 @@ void WgStroker::join(const Point& dir, float len, uint32_t index)
         }
         overlapFree &= trimmed;
 
-        if (mJoin == StrokeJoin::Miter) miter(prevJoin, currJoin, mState.prevPt, apex);
-        else if (mJoin == StrokeJoin::Bevel) bevel(prevJoin, currJoin, apex);
+        auto style = internalJoin ? gpuCubicJoin(mState.prevPtDir, dir, radius() * mQualityScale) : mJoin;
+        if (style == StrokeJoin::Miter) miter(prevJoin, currJoin, mState.prevPt, apex);
+        else if (style == StrokeJoin::Bevel) bevel(prevJoin, currJoin, apex);
         else round(prevJoin, currJoin, mState.prevPt, apex);
     }
 }
