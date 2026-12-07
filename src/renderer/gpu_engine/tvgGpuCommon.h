@@ -44,6 +44,13 @@ bool gpuStrokeDash(const RenderShape& rs, RenderPath& out, const Matrix* transfo
 uint32_t gpuArcSegmentsCnt(float arcAngle, float pixelRadius);
 Matrix gpuConicTransform(const Point& center, float angle);
 
+constexpr float GPU_ARC_TOLERANCE = 0.25f;
+
+static inline StrokeJoin gpuCubicJoin(const Point& prevDir, const Point& dir, float pixelRadius)
+{
+    return length2(dir - prevDir) * pixelRadius <= 2.0f * GPU_ARC_TOLERANCE ? StrokeJoin::Bevel : StrokeJoin::Round;
+}
+
 bool gpuPointInTriangle(const Point& p, const Point& a, const Point& b, const Point& c);
 bool gpuPointInAnyMesh(const Point& p, const Point* vertices, const uint32_t* indices, uint32_t count);
 bool gpuPointInFillMesh(const Point& p, const Point* vertices, const uint32_t* indices, uint32_t count, FillRule rule);
