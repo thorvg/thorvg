@@ -59,3 +59,29 @@ TEST_CASE("Save a lottie into gif", "[tvgSavers]") {
     REQUIRE(Initializer::term() == Result::Success);
 }
 #endif
+
+#if defined(THORVG_PNG_SAVER_SUPPORT) && defined(THORVG_CPU_ENGINE_SUPPORT)
+
+TEST_CASE("Save a shape into png", "[tvgSavers]") {
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto bg = Shape::gen();
+        REQUIRE(bg->fill(255, 255, 255) == Result::Success);
+        REQUIRE(bg->appendRect(10, 20, 80, 60) == Result::Success);
+
+        auto saver = unique_ptr<Saver>(Saver::gen());
+        REQUIRE(saver);
+        REQUIRE(saver->background(bg) == Result::Success);
+
+        for (auto quality : {0u, 50u, 100u}) {
+            auto shape = Shape::gen();
+            REQUIRE(shape->appendRect(10, 20, 80, 60) == Result::Success);
+            REQUIRE(shape->fill(0, 128, 255, 128) == Result::Success);
+            REQUIRE(saver->save(shape, TEST_DIR"/test_saved.png", quality) == Result::Success);
+            REQUIRE(saver->sync() == Result::Success);
+            REQUIRE(remove(TEST_DIR"/test_saved.png") == 0);
+        }
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+#endif
