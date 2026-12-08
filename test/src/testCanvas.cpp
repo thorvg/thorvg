@@ -20,11 +20,14 @@
  * SOFTWARE.
  */
 
+#include <memory>
 #include <thread>
 #include <vector>
 #include <thorvg.h>
 #include "config.h"
 #include "testFramework.h"
+#include "testGlEngine.h"
+#include "testWgEngine.h"
 
 using namespace tvg;
 using namespace std;
@@ -368,5 +371,331 @@ TEST_CASE("Dirty regions partial updates", "[tvgSwCanvas]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 #endif
+
+#endif
+
+#if defined(THORVG_GL_TEST_SUPPORT)
+
+TEST_CASE("GL Missing Initialization", "[tvgGlCanvas]")
+{
+    auto canvas = unique_ptr<GlCanvas>(GlCanvas::gen());
+    REQUIRE(!canvas);
+}
+
+TEST_CASE("GL Basic Creation", "[tvgGlCanvas]")
+{
+    TestGLEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<GlCanvas>(GlCanvas::gen());
+        REQUIRE(canvas);
+
+        auto canvas2 = unique_ptr<GlCanvas>(GlCanvas::gen());
+        REQUIRE(canvas2);
+
+        auto canvas3 = unique_ptr<GlCanvas>(GlCanvas::gen());
+        REQUIRE(canvas3);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("GL Pushing Paints", "[tvgGlCanvas]")
+{
+    TestGLEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<GlCanvas>(GlCanvas::gen());
+        REQUIRE(canvas);
+
+        engine.target(canvas.get());
+
+        // Try all types of paints.
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+        REQUIRE(canvas->add(Picture::gen()) == Result::Success);
+        REQUIRE(canvas->add(Scene::gen()) == Result::Success);
+
+        // Cases by contexts.
+        REQUIRE(canvas->update() == Result::Success);
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+        REQUIRE(canvas->remove() == Result::Success);
+
+        Paint* paints[2];
+
+        paints[0] = Shape::gen();
+        REQUIRE(canvas->add(paints[0]) == Result::Success);
+
+        // Negative case 1
+        REQUIRE(canvas->add(nullptr) == Result::InvalidArguments);
+
+        paints[1] = Shape::gen();
+        REQUIRE(canvas->add(paints[1]) == Result::Success);
+        REQUIRE(canvas->draw() == Result::Success);
+
+        // Check list of paints
+        auto list = canvas->paints();
+        int idx = 0;
+        for (auto paint : list) {
+            REQUIRE(paints[idx] == paint);
+            ++idx;
+        }
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("GL Update", "[tvgGlCanvas]")
+{
+    TestGLEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<GlCanvas>(GlCanvas::gen());
+        REQUIRE(canvas);
+
+        engine.target(canvas.get());
+
+        REQUIRE(canvas->update() == Result::Success);
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+
+        // No added shape
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+        REQUIRE(canvas->update() == Result::Success);
+        REQUIRE(canvas->draw() == Result::Success);
+        REQUIRE(canvas->update() == Result::InsufficientCondition);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(canvas->update() == Result::Success);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("GL Synchronized Drawing", "[tvgGlCanvas]")
+{
+    TestGLEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<GlCanvas>(GlCanvas::gen());
+        REQUIRE(canvas);
+
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(canvas->draw() == Result::InsufficientCondition);
+
+        engine.target(canvas.get());
+
+        REQUIRE(canvas->draw() == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+
+        // Invalid Shape
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+
+        REQUIRE(canvas->draw() == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+
+        auto shape2 = Shape::gen();
+        shape2->appendRect(0, 0, 100, 100);
+        shape2->fill(255, 255, 255, 255);
+
+        REQUIRE(canvas->add(shape2) == Result::Success);
+        REQUIRE(canvas->draw() == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("GL Viewport", "[tvgGlCanvas]")
+{
+    TestGLEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<GlCanvas>(GlCanvas::gen());
+        REQUIRE(canvas);
+
+        REQUIRE(canvas->viewport(25, 25, 100, 100) == Result::Success);
+        engine.target(canvas.get());
+        REQUIRE(canvas->viewport(25, 25, 50, 50) == Result::Success);
+
+        auto shape = Shape::gen();
+        shape->appendRect(0, 0, 100, 100);
+        shape->fill(255, 255, 255, 255);
+
+        REQUIRE(canvas->add(shape) == Result::Success);
+
+        // Negative, not allowed
+        REQUIRE(canvas->viewport(15, 25, 5, 5) == Result::InsufficientCondition);
+        REQUIRE(canvas->draw() == Result::Success);
+
+        // Negative, not allowed
+        REQUIRE(canvas->viewport(25, 25, 10, 10) == Result::InsufficientCondition);
+        REQUIRE(canvas->sync() == Result::Success);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+#endif
+
+#if defined(THORVG_WG_TEST_SUPPORT)
+
+TEST_CASE("WG Missing Initialization", "[tvgWgCanvas]")
+{
+    auto canvas = unique_ptr<WgCanvas>(WgCanvas::gen());
+    REQUIRE(!canvas);
+}
+
+TEST_CASE("WG Basic Creation", "[tvgWgCanvas]")
+{
+    TestWgEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<WgCanvas>(WgCanvas::gen());
+        REQUIRE(canvas);
+
+        auto canvas2 = unique_ptr<WgCanvas>(WgCanvas::gen());
+        REQUIRE(canvas2);
+
+        auto canvas3 = unique_ptr<WgCanvas>(WgCanvas::gen());
+        REQUIRE(canvas3);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("WG Pushing Paints", "[tvgWgCanvas]")
+{
+    TestWgEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<WgCanvas>(WgCanvas::gen());
+        REQUIRE(canvas);
+
+        REQUIRE(engine.target(canvas.get()) == Result::Success);
+
+        // Try all types of paints.
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+        REQUIRE(canvas->add(Picture::gen()) == Result::Success);
+        REQUIRE(canvas->add(Scene::gen()) == Result::Success);
+
+        // Cases by contexts.
+        REQUIRE(canvas->update() == Result::Success);
+
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+
+        REQUIRE(canvas->remove() == Result::Success);
+
+        Paint* paints[2];
+
+        paints[0] = Shape::gen();
+        REQUIRE(canvas->add(paints[0]) == Result::Success);
+
+        // Negative case 1
+        REQUIRE(canvas->add(nullptr) == Result::InvalidArguments);
+
+        paints[1] = Shape::gen();
+        REQUIRE(canvas->add(paints[1]) == Result::Success);
+        REQUIRE(canvas->draw() == Result::Success);
+
+        // Check list of paints
+        auto list = canvas->paints();
+        REQUIRE(list.size() == 2);
+        int idx = 0;
+        for (auto paint : list) {
+            REQUIRE(paints[idx] == paint);
+            ++idx;
+        }
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("WG Update", "[tvgWgCanvas]")
+{
+    TestWgEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<WgCanvas>(WgCanvas::gen());
+        REQUIRE(canvas);
+
+        REQUIRE(engine.target(canvas.get()) == Result::Success);
+        REQUIRE(canvas->update() == Result::Success);
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+
+        // No added shape
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+        REQUIRE(canvas->update() == Result::Success);
+        REQUIRE(canvas->draw() == Result::Success);
+        REQUIRE(canvas->update() == Result::InsufficientCondition);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(canvas->update() == Result::Success);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("WG Synchronized Drawing", "[tvgWgCanvas]")
+{
+    TestWgEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<WgCanvas>(WgCanvas::gen());
+        REQUIRE(canvas);
+
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(canvas->draw() == Result::InsufficientCondition);
+
+        REQUIRE(engine.target(canvas.get()) == Result::Success);
+
+        REQUIRE(canvas->draw() == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+
+        // Invalid Shape
+        REQUIRE(canvas->add(Shape::gen()) == Result::Success);
+
+        REQUIRE(canvas->draw() == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+
+        auto shape2 = Shape::gen();
+        shape2->appendRect(0, 0, 100, 100);
+        shape2->fill(255, 255, 255, 255);
+
+        REQUIRE(canvas->add(shape2) == Result::Success);
+        REQUIRE(canvas->draw() == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("WG Viewport", "[tvgWgCanvas]")
+{
+    TestWgEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<WgCanvas>(WgCanvas::gen());
+        REQUIRE(canvas);
+
+        REQUIRE(canvas->viewport(25, 25, 100, 100) == Result::Success);
+        REQUIRE(engine.target(canvas.get()) == Result::Success);
+        REQUIRE(canvas->viewport(25, 25, 50, 50) == Result::Success);
+
+        auto shape = Shape::gen();
+        shape->appendRect(0, 0, 100, 100);
+        shape->fill(255, 255, 255, 255);
+
+        REQUIRE(canvas->add(shape) == Result::Success);
+
+        // Negative, not allowed
+        REQUIRE(canvas->viewport(15, 25, 5, 5) == Result::InsufficientCondition);
+        REQUIRE(canvas->draw() == Result::Success);
+
+        // Negative, not allowed
+        REQUIRE(canvas->viewport(25, 25, 10, 10) == Result::InsufficientCondition);
+        REQUIRE(canvas->sync() == Result::Success);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
 
 #endif
