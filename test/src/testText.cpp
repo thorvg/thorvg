@@ -362,6 +362,10 @@ TEST_CASE("Text Glyph Metrics", "[tvgText]")
         REQUIRE(text->metrics(next, metrics) == Result::Success);
         REQUIRE(text->metrics(next, metrics) == Result::Success);
 
+        // 3-byte UTF-8 and corrupted UTF-8 handling
+        REQUIRE(text->metrics("\xe2\x80\x94", metrics) == Result::Success);
+        REQUIRE(text->metrics("\xff", metrics) == Result::InvalidArguments);
+
         Paint::rel(text);
     }
     Initializer::term();
@@ -386,7 +390,7 @@ TEST_CASE("Load OTF Data from a file", "[tvgText]")
         REQUIRE(text->font("DMSans") == Result::Success);
         REQUIRE(text->size(80) == Result::Success);
         REQUIRE(text->fill(255, 255, 255) == Result::Success);
-        REQUIRE(text->text("Very Long Long Text ThorVG Test\n ABCDEFGHIJKLMNOPRSTU!") == Result::Success);
+        REQUIRE(text->text("Very Long Long Text ThorVG Test\n ABCDEFGHIJKLMNOPQRSTUVWXYZ\nabcdefghijklmnopqrstuvwxyz 0123456789 !@#$%^&*()_+-=[]{}|;:',.<>?/~") == Result::Success);
         REQUIRE(canvas->add(text) == Result::Success);
 
         REQUIRE(canvas->update() == Result::Success);
