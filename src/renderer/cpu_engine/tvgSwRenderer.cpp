@@ -92,6 +92,7 @@ struct SwShapeTask : SwTask
     SwShape shape;
     const RenderShape* rshape = nullptr;
     bool clipper = false;
+    bool filled = false;
 
     ~SwShapeTask()
     {
@@ -128,19 +129,23 @@ struct SwShapeTask : SwTask
     void run(unsigned tid) override
     {
         auto strokeWidth = validStrokeWidth(clipper);
-        auto updateShape = flags[0] & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Clip);
+        auto fill = (rshape->fill || rshape->color.a > 0 || clipper);
+        auto updateShape = (flags[0] & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Clip)) || (fill != filled);
         auto updateFill = flags[0] & (RenderUpdateFlag::Color | RenderUpdateFlag::Gradient | RenderUpdateFlag::Transform);
 
         //Shape
         if (updateShape) {
             shapeReset(shape);
-            if (rshape->fill || rshape->color.a > 0 || clipper) {
+            if (fill) {
                 auto composite = clips.count > 0 ? true : false;
                 if (!shapeGenRle(shape, rshape, transform, clipBox, curBox, renderer->mpool, tid, composite, antialiasing(strokeWidth))) {
                     updateFill = false;
                     curBox.reset();
                 }
+            } else {
+                curBox.reset();
             }
+            filled = fill;
         }
         //Fill
         if (updateFill) {
