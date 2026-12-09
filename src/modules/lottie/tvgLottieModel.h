@@ -199,7 +199,7 @@ struct LottieFxTritone : LottieEffect
     LottieColor bright;
     LottieColor midtone;
     LottieColor dark;
-    LottieOpacity blend;
+    LottieOpacity blend = 0;
 
     LottieFxTritone() : LottieEffect(LottieEffect::Tritone) {}
 };
