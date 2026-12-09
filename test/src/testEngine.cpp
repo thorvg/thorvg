@@ -131,6 +131,53 @@ TEST_CASE("Stroke Update", "[tvgSwEngine]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
+TEST_CASE("Complex Path Coverage", "[tvgSwEngine]")
+{
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        const uint32_t w = 200, h = 200;
+        vector<uint32_t> buffer(w * h);
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        REQUIRE(canvas);
+        REQUIRE(canvas->target(buffer.data(), w, w, h, ColorSpace::ARGB8888) == Result::Success);
+
+        auto render = [&](Shape* shape, auto covered) {
+            REQUIRE(shape->fill(255, 255, 255) == Result::Success);
+            REQUIRE(canvas->remove() == Result::Success);
+            REQUIRE(canvas->add(shape) == Result::Success);
+            REQUIRE(canvas->draw(true) == Result::Success);
+            REQUIRE(canvas->sync() == Result::Success);
+
+            // pixel aligned edges: every pixel is either fully covered or empty
+            uint32_t wrong = 0;
+            for (uint32_t y = 0; y < h; ++y) {
+                for (uint32_t x = 0; x < w; ++x) {
+                    if (buffer[y * w + x] != (covered(x, y) ? 0xffffffff : 0)) ++wrong;
+                }
+            }
+            REQUIRE(wrong == 0);
+        };
+
+        // Both paths cross every row many times, so the rasterizer keeps their cells in a grid.
+
+        // Case1. 50 vertical bars in one path
+        auto bars = Shape::gen();
+        for (int i = 0; i < 50; ++i)
+            REQUIRE(bars->appendRect(i * 4, 0, 2, h) == Result::Success);
+        render(bars, [](uint32_t x, uint32_t) { return x % 4 < 2; });
+
+        // Case2. Another such path on the same cell memory: bars at a different phase crossing every edge,
+        // with an even-odd hole over the right half
+        auto bars2 = Shape::gen();
+        for (int i = 0; i <= 40; ++i)
+            REQUIRE(bars2->appendRect(i * 5 - 2, -10, 3, h + 20) == Result::Success);
+        REQUIRE(bars2->appendRect(100, -10, w, h + 20) == Result::Success);
+        REQUIRE(bars2->fillRule(FillRule::EvenOdd) == Result::Success);
+        render(bars2, [](uint32_t x, uint32_t) { return ((x + 2) % 5 < 3) != (x >= 100); });
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
 #endif
 
 #if defined(THORVG_GL_TEST_SUPPORT)

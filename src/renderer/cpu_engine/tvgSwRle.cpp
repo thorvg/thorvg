@@ -209,6 +209,12 @@ struct CellRow
     int16_t latest;
 };
 
+struct DenseCell
+{
+    int32_t area;
+    int32_t cover;
+};
+
 struct RleWorker
 {
     SwRle* rle;
@@ -225,6 +231,9 @@ struct RleWorker
     SwCell* cells;
     ptrdiff_t maxCells;
     ptrdiff_t cellsCnt;
+
+    DenseCell* dense;  // a cell per pixel (x + 1, y), or nullptr for the sorted cell rows
+    int32_t stride;
 
     SwPoint pos;
 
@@ -372,6 +381,14 @@ static void _horizLine(RleWorker& rw, int32_t x, int32_t y, int32_t area, int32_
     rle->spans.next() = {x, y,  aCount + xOver, (uint8_t)coverage};
 }
 
+static inline void _sweepCell(RleWorker& rw, int32_t cx, int32_t y, int32_t carea, int32_t ccover, int32_t& x, int32_t& cover)
+{
+    if (cx > x && cover != 0) _horizLine(rw, x, y, cover * (ONE_PIXEL * 2), cx - x);
+    cover += ccover;
+    auto area = cover * (ONE_PIXEL * 2) - carea;
+    if (area != 0 && cx >= 0) _horizLine(rw, cx, y, area, 1);
+    x = cx + 1;
+}
 
 static void _sweep(RleWorker& rw)
 {
@@ -386,17 +403,27 @@ static void _sweep(RleWorker& rw)
         while (next >= 0) {
             auto cell = cells + next;
             next = cell->next;
-            if (cell->x > x && cover != 0) _horizLine(rw, x, y, cover * (ONE_PIXEL * 2), cell->x - x);
-            cover += cell->cover;
-            auto area = cover * (ONE_PIXEL * 2) - cell->area;
-            if (area != 0 && cell->x >= 0) _horizLine(rw, cell->x, y, area, 1);
-            x = cell->x + 1;
+            _sweepCell(rw, cell->x, y, cell->area, cell->cover, x, cover);
         }
 
         if (cover != 0) _horizLine(rw, x, y, cover * (ONE_PIXEL * 2), rw.cellXCnt - x);
     }
 }
 
+static void _sweepDense(RleWorker& rw)
+{
+    for (int y = 0; y < rw.cellYCnt; ++y) {
+        auto cover = 0;
+        auto x = 0;
+        auto cell = rw.dense + y * rw.stride;
+
+        for (int32_t i = 0; i < rw.stride; ++i, ++cell) {
+            if (cell->area | cell->cover) _sweepCell(rw, i - 1, y, cell->area, cell->cover, x, cover);
+        }
+
+        if (cover != 0) _horizLine(rw, x, y, cover * (ONE_PIXEL * 2), rw.cellXCnt - x);
+    }
+}
 
 static SwCell* _findCell(RleWorker& rw)
 {
@@ -441,6 +468,12 @@ static SwCell* _findCell(RleWorker& rw)
 static bool _recordCell(RleWorker& rw)
 {
     if (rw.area | rw.cover) {
+        if (rw.dense) {
+            auto cell = rw.dense + rw.cellPos.y * rw.stride + rw.cellPos.x + 1;
+            cell->area += rw.area;
+            cell->cover += rw.cover;
+            return true;
+        }
         auto cell = _findCell(rw);
         if (!cell) return false;
         cell->area += rw.area;
@@ -757,17 +790,25 @@ static bool _genRle(RleWorker& rw)
     return true;
 }
 
-// the pixel steps along the control polygon estimate the cells the outline crosses
-static uint32_t _estimateCells(const SwOutline* outline, uint64_t limit)
+// the pixel steps along the control polygon estimate the cells the outline crosses,
+// its vertical steps estimate how often it crosses the rows
+static uint32_t _estimateCells(const SwOutline* outline, uint64_t limit, uint64_t crossLimit, uint64_t& crossings)
 {
     auto estimate = uint64_t(outline->out.count);
+    crossings = 0;
     auto prev = outline->out[0];
-    for (auto& pt : outline->out) {
-        estimate += abs((pt.x >> 6) - (prev.x >> 6)) + abs((pt.y >> 6) - (prev.y >> 6));
-        if (estimate >= limit) return uint32_t(limit);
+    auto count = uint32_t(std::min(uint64_t(outline->out.count), limit));
+    for (uint32_t i = 0; i < count; ++i) {
+        auto& pt = outline->out[i];
+        auto dy = abs((pt.y >> 6) - (prev.y >> 6));
+        estimate += abs((pt.x >> 6) - (prev.x >> 6)) + dy;
+        crossings += dy;
+        if (estimate >= limit && crossings >= crossLimit) break;
         prev = pt;
     }
-    return uint32_t(estimate);
+    // a long outline is judged by its first points to keep the walk short
+    if (count < outline->out.count) crossings = crossings * outline->out.count / count;
+    return uint32_t(std::min(estimate, limit));
 }
 
 /************************************************************************/
@@ -785,10 +826,16 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
     // re-walking it per small band. The default pool already holds every cell of a small box,
     // a cell per pixel plus x = -1 on each row.
     auto grid = (uint64_t(bbox.w()) + 1) * bbox.h();
+    auto dense = false;
     if (outline->out.count >= 64 && grid > SwCellPool::DEFAULT_POOL_SIZE / sizeof(SwCell)) {
-        cells = std::max(cells, _estimateCells(outline, std::min(grid, uint64_t(INT16_MAX))));
+        // crossing every row 20 times or more on average makes the sorted rows slow to update,
+        // index the cells in a grid instead (512K cells at most, about 4MB)
+        auto crossLimit = (grid <= 512 * 1024) ? uint64_t(bbox.h()) * 20 : 0;
+        uint64_t crossings;
+        cells = std::max(cells, _estimateCells(outline, std::min(grid, uint64_t(INT16_MAX)), crossLimit, crossings));
+        dense = crossLimit > 0 && crossings >= crossLimit;
     }
-    auto reqSize = cells * sizeof(SwCell);
+    auto reqSize = dense ? grid * sizeof(DenseCell) : cells * sizeof(SwCell);
 
     // grow by 1.25x and align to multiple of sizeof(SwCell)
     if (reqSize > cellPool->size) {
@@ -804,6 +851,7 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
     rw.cells = nullptr;
     rw.maxCells = 0;
     rw.cellsCnt = 0;
+    rw.dense = nullptr;
     rw.area = 0;
     rw.cover = 0;
     rw.invalid = true;
@@ -819,6 +867,18 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
     if (!rle) rw.rle = new SwRle;
     else rw.rle = rle;
     rw.rle->spans.reserve(256);
+
+    // one walk over the whole box, each cell is updated in place
+    if (dense) {
+        rw.dense = reinterpret_cast<DenseCell*>(rw.buffer);
+        rw.stride = rw.cellXCnt + 1;
+        memset(rw.dense, 0, grid * sizeof(DenseCell));
+        if (_genRle(rw)) {
+            _sweepDense(rw);
+            return rw.rle;
+        }
+        rw.dense = nullptr;
+    }
 
     //Generate RLE
     constexpr auto BAND_SIZE = 40;
