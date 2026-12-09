@@ -1475,6 +1475,7 @@ void LottieParser::parseStroke(LottieEffect* effect, int idx)
     else if (idx == 6) parsePropertyInternal(stroke->opacity);
     else if (idx == 7) parsePropertyInternal(stroke->begin);
     else if (idx == 8) parsePropertyInternal(stroke->end);
+    else if (idx == 9) parsePropertyInternal(stroke->spacing);
     else if (idx == 10) parsePropertyInternal(stroke->style);
     else skip();
 }

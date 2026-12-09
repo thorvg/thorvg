@@ -1478,6 +1478,13 @@ void LottieBuilder::updateStrokeEffect(LottieLayer* layer, LottieFxStroke* effec
         shape->strokeCap(StrokeCap::Round);
         shape->strokeWidth(size * 2.0f);
 
+        // stamp the brush along the path, the spacing is the gap between the stamps in percent of the brush diameter
+        auto gap = size * 2.0f * effect->spacing(frameNo) * 0.01f;
+        if (gap > 0.0f) {
+            float stamps[] = {1.0f, gap};
+            shape->strokeDash(stamps, 2, 1.0f);
+        }
+
         auto brush = Scene::gen();
         brush->add(shape);
 

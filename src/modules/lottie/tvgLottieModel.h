@@ -179,7 +179,7 @@ struct LottieFxStroke : LottieEffect
     LottieFloat opacity;
     LottieFloat begin;
     LottieFloat end;
-    //LottieFloat space;
+    LottieFloat spacing = 0.0f;
     LottieInteger style = 0;  // 1: on original image, 2: on transparent, 3: reveal original image, 0: unspecified
 
     LottieFxStroke() : LottieEffect(LottieEffect::Stroke) {}

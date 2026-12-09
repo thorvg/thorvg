@@ -485,7 +485,7 @@ TEST_CASE("Lottie Stroke Effect", "[tvgLottie]")
     REQUIRE(Initializer::init() == Result::Success);
     {
         // a blue layer with a rectangle mask(20, 20 ~ 80, 80) stroked in red by the Stroke effect
-        const char* layer = R"({"v":"5.12.2","fr":30,"ip":0,"op":30,"w":100,"h":100,"layers":[{"ty":1,"ind":1,"ip":0,"op":30,"st":0,"sc":"#0000ff","sw":100,"sh":100,"ks":{},"hasMask":true,"masksProperties":[{"mode":"%s","pt":{"a":0,"k":{"c":true,"i":[[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0]],"v":[[20,20],[80,20],[80,80],[20,80]]}},"o":{"a":0,"k":100}}],"ef":[{"ty":22,"en":1,"ef":[{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":[1,0,0,1]}},{"v":{"a":0,"k":5}},{"v":{"a":0,"k":%g}},{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":100}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":%d}}]}]}]})";
+        const char* layer = R"({"v":"5.12.2","fr":30,"ip":0,"op":30,"w":100,"h":100,"layers":[{"ty":1,"ind":1,"ip":0,"op":30,"st":0,"sc":"#0000ff","sw":100,"sh":100,"ks":{},"hasMask":true,"masksProperties":[{"mode":"%s","pt":{"a":0,"k":{"c":true,"i":[[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0]],"v":[[20,20],[80,20],[80,80],[20,80]]}},"o":{"a":0,"k":100}}],"ef":[{"ty":22,"en":1,"ef":[{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":[1,0,0,1]}},{"v":{"a":0,"k":5}},{"v":{"a":0,"k":%g}},{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":100}},{"v":{"a":0,"k":%g}},{"v":{"a":0,"k":%d}}]}]}]})";
 
         // without the paint style, the stroke masks the layer content. The layer fill must not fill the stroke path.
         const char* legacy = R"({"v":"5.12.2","fr":30,"ip":0,"op":30,"w":100,"h":100,"layers":[{"ty":4,"ind":1,"ip":0,"op":30,"st":0,"ks":{},"hasMask":true,"masksProperties":[{"mode":"n","pt":{"a":0,"k":{"c":true,"i":[[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0]],"v":[[20,20],[80,20],[80,80],[20,80]]}},"o":{"a":0,"k":100}}],"ef":[{"ty":22,"en":1,"ef":[{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":[1,1,1,1]}},{"v":{"a":0,"k":5}},{"v":{"a":0,"k":1}},{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":100}}]}],"shapes":[{"ty":"rc","d":1,"p":{"a":0,"k":[50,50]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0}},{"ty":"fl","c":{"a":0,"k":[0,0,1,1]},"o":{"a":0,"k":100}}]}]})";
@@ -512,14 +512,14 @@ TEST_CASE("Lottie Stroke Effect", "[tvgLottie]")
         const uint32_t blue = 0xff0000ff, red = 0xffff0000;
 
         // on original image: the content stays, the stroke is drawn on the path
-        snprintf(data, sizeof(data), layer, "n", 1.0, 1);
+        snprintf(data, sizeof(data), layer, "n", 1.0, 0.0, 1);
         render(data);
         REQUIRE(pixel(5, 5) == blue);
         REQUIRE(pixel(50, 50) == blue);
         REQUIRE(pixel(50, 20) == red);
 
         // on transparent: only the stroke is drawn
-        snprintf(data, sizeof(data), layer, "n", 1.0, 2);
+        snprintf(data, sizeof(data), layer, "n", 1.0, 0.0, 2);
         render(data);
         REQUIRE(pixel(5, 5) == 0);
         REQUIRE(pixel(50, 50) == 0);
@@ -527,33 +527,39 @@ TEST_CASE("Lottie Stroke Effect", "[tvgLottie]")
         REQUIRE(pixel(50, 27) == 0);
 
         // reveal original image: the content is visible only through the stroke
-        snprintf(data, sizeof(data), layer, "n", 1.0, 3);
+        snprintf(data, sizeof(data), layer, "n", 1.0, 0.0, 3);
         render(data);
         REQUIRE(pixel(5, 5) == 0);
         REQUIRE(pixel(50, 50) == 0);
         REQUIRE(pixel(50, 20) == blue);
 
         // brush hardness: a soft brush spreads over the stroke edge(y = 25)
-        snprintf(data, sizeof(data), layer, "n", 0.0, 2);
+        snprintf(data, sizeof(data), layer, "n", 0.0, 0.0, 2);
         render(data);
         REQUIRE((pixel(50, 27) >> 24) > 0);
         REQUIRE((pixel(50, 27) >> 24) < 255);
 
+        // spacing: the brush is stamped every 101px(1 + 10 * 1000%) along the path
+        snprintf(data, sizeof(data), layer, "n", 1.0, 1000.0, 2);
+        render(data);
+        REQUIRE(pixel(50, 20) == 0);
+        REQUIRE(pixel(80, 60) == red);
+
         // an add mask clips the layer content. The brush covers 15 ~ 25 around the mask edge(y = 20).
-        snprintf(data, sizeof(data), layer, "a", 1.0, 1);
+        snprintf(data, sizeof(data), layer, "a", 1.0, 0.0, 1);
         render(data);
         REQUIRE(pixel(5, 5) == 0);
         REQUIRE(pixel(50, 50) == blue);
         REQUIRE(pixel(50, 22) == red);
 
         // on transparent: the add mask does not clip the brush
-        snprintf(data, sizeof(data), layer, "a", 1.0, 2);
+        snprintf(data, sizeof(data), layer, "a", 1.0, 0.0, 2);
         render(data);
         REQUIRE(pixel(50, 17) == red);
         REQUIRE(pixel(50, 22) == red);
 
         // reveal original image: the masked content shows through the brush
-        snprintf(data, sizeof(data), layer, "a", 1.0, 3);
+        snprintf(data, sizeof(data), layer, "a", 1.0, 0.0, 3);
         render(data);
         REQUIRE(pixel(50, 17) == 0);
         REQUIRE(pixel(50, 22) == blue);
