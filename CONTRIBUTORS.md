@@ -81,3 +81,4 @@
 - Naail Abdul Rahman @kudanai
 - TipicoDev @TipicoDev
 - Asish Kumar @officialasishkumar
+- Robert Senatorov @rsenatorov
