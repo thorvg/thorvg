@@ -480,6 +480,99 @@ TEST_CASE("Lottie Embedded Fonts Share", "[tvgLottie]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
+TEST_CASE("Lottie Stroke Effect", "[tvgLottie]")
+{
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        // a blue layer with a rectangle mask(20, 20 ~ 80, 80) stroked in red by the Stroke effect
+        const char* layer = R"({"v":"5.12.2","fr":30,"ip":0,"op":30,"w":100,"h":100,"layers":[{"ty":1,"ind":1,"ip":0,"op":30,"st":0,"sc":"#0000ff","sw":100,"sh":100,"ks":{},"hasMask":true,"masksProperties":[{"mode":"%s","pt":{"a":0,"k":{"c":true,"i":[[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0]],"v":[[20,20],[80,20],[80,80],[20,80]]}},"o":{"a":0,"k":100}}],"ef":[{"ty":22,"en":1,"ef":[{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":[1,0,0,1]}},{"v":{"a":0,"k":5}},{"v":{"a":0,"k":%g}},{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":100}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":%d}}]}]}]})";
+
+        // without the paint style, the stroke masks the layer content. The layer fill must not fill the stroke path.
+        const char* legacy = R"({"v":"5.12.2","fr":30,"ip":0,"op":30,"w":100,"h":100,"layers":[{"ty":4,"ind":1,"ip":0,"op":30,"st":0,"ks":{},"hasMask":true,"masksProperties":[{"mode":"n","pt":{"a":0,"k":{"c":true,"i":[[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0]],"v":[[20,20],[80,20],[80,80],[20,80]]}},"o":{"a":0,"k":100}}],"ef":[{"ty":22,"en":1,"ef":[{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":[1,1,1,1]}},{"v":{"a":0,"k":5}},{"v":{"a":0,"k":1}},{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":100}}]}],"shapes":[{"ty":"rc","d":1,"p":{"a":0,"k":[50,50]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0}},{"ty":"fl","c":{"a":0,"k":[0,0,1,1]},"o":{"a":0,"k":100}}]}]})";
+
+        // the same layer with style 1 as a precomp layer moved by (10, 0)
+        const char* precomp = R"({"v":"5.12.2","fr":30,"ip":0,"op":30,"w":100,"h":100,"assets":[{"id":"c","layers":[{"ty":1,"ind":1,"ip":0,"op":30,"st":0,"sc":"#0000ff","sw":100,"sh":100,"ks":{}}]}],"layers":[{"ty":0,"ind":1,"refId":"c","w":100,"h":100,"ip":0,"op":30,"st":0,"ks":{"p":{"a":0,"k":[10,0]}},"hasMask":true,"masksProperties":[{"mode":"n","pt":{"a":0,"k":{"c":true,"i":[[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0]],"v":[[20,20],[80,20],[80,80],[20,80]]}},"o":{"a":0,"k":100}}],"ef":[{"ty":22,"en":1,"ef":[{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":[1,0,0,1]}},{"v":{"a":0,"k":5}},{"v":{"a":0,"k":1}},{"v":{"a":0,"k":1}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":100}},{"v":{"a":0,"k":0}},{"v":{"a":0,"k":1}}]}]}]})";
+
+        uint32_t buffer[100 * 100];
+        char data[2048];
+
+        auto render = [&](const char* lottie) {
+            auto animation = unique_ptr<Animation>(Animation::gen());
+            REQUIRE(animation->picture()->load(lottie, strlen(lottie), "lottie+json", nullptr, true) == Result::Success);
+            auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+            REQUIRE(canvas->target(buffer, 100, 100, 100, ColorSpace::ARGB8888) == Result::Success);
+            REQUIRE(canvas->add(animation->picture()) == Result::Success);
+            REQUIRE(canvas->draw(true) == Result::Success);
+            REQUIRE(canvas->sync() == Result::Success);
+        };
+        auto pixel = [&](int x, int y) {
+            return buffer[y * 100 + x];
+        };
+
+        const uint32_t blue = 0xff0000ff, red = 0xffff0000;
+
+        // on original image: the content stays, the stroke is drawn on the path
+        snprintf(data, sizeof(data), layer, "n", 1.0, 1);
+        render(data);
+        REQUIRE(pixel(5, 5) == blue);
+        REQUIRE(pixel(50, 50) == blue);
+        REQUIRE(pixel(50, 20) == red);
+
+        // on transparent: only the stroke is drawn
+        snprintf(data, sizeof(data), layer, "n", 1.0, 2);
+        render(data);
+        REQUIRE(pixel(5, 5) == 0);
+        REQUIRE(pixel(50, 50) == 0);
+        REQUIRE(pixel(50, 20) == red);
+        REQUIRE(pixel(50, 27) == 0);
+
+        // reveal original image: the content is visible only through the stroke
+        snprintf(data, sizeof(data), layer, "n", 1.0, 3);
+        render(data);
+        REQUIRE(pixel(5, 5) == 0);
+        REQUIRE(pixel(50, 50) == 0);
+        REQUIRE(pixel(50, 20) == blue);
+
+        // brush hardness: a soft brush spreads over the stroke edge(y = 25)
+        snprintf(data, sizeof(data), layer, "n", 0.0, 2);
+        render(data);
+        REQUIRE((pixel(50, 27) >> 24) > 0);
+        REQUIRE((pixel(50, 27) >> 24) < 255);
+
+        // an add mask clips the layer content. The brush covers 15 ~ 25 around the mask edge(y = 20).
+        snprintf(data, sizeof(data), layer, "a", 1.0, 1);
+        render(data);
+        REQUIRE(pixel(5, 5) == 0);
+        REQUIRE(pixel(50, 50) == blue);
+        REQUIRE(pixel(50, 22) == red);
+
+        // on transparent: the add mask does not clip the brush
+        snprintf(data, sizeof(data), layer, "a", 1.0, 2);
+        render(data);
+        REQUIRE(pixel(50, 17) == red);
+        REQUIRE(pixel(50, 22) == red);
+
+        // reveal original image: the masked content shows through the brush
+        snprintf(data, sizeof(data), layer, "a", 1.0, 3);
+        render(data);
+        REQUIRE(pixel(50, 17) == 0);
+        REQUIRE(pixel(50, 22) == blue);
+
+        // the brush moves with the layer content(x: 10 ~ 100)
+        render(precomp);
+        REQUIRE(pixel(5, 50) == 0);
+        REQUIRE(pixel(20, 50) == blue);
+        REQUIRE(pixel(30, 50) == red);
+        REQUIRE(pixel(90, 50) == red);
+
+        render(legacy);
+        REQUIRE(pixel(5, 5) == 0);
+        REQUIRE(pixel(50, 50) == 0);
+        REQUIRE(pixel(50, 20) == blue);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
 #ifdef THORVG_LOTTIE_EXPRESSIONS_SUPPORT
 TEST_CASE("Lottie Expressions Thread Reuse", "[tvgLottie]")
 {

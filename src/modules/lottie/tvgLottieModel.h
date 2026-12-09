@@ -175,12 +175,12 @@ struct LottieFxStroke : LottieEffect
     //LottieInteger sequential;
     LottieColor color;
     LottieFloat size;
-    //LottieFloat hardness;    //should support with the blurness?
+    LottieFloat hardness = 1.0f;
     LottieFloat opacity;
     LottieFloat begin;
     LottieFloat end;
     //LottieFloat space;
-    //LottieInteger style;
+    LottieInteger style = 0;  // 1: on original image, 2: on transparent, 3: reveal original image, 0: unspecified
 
     LottieFxStroke() : LottieEffect(LottieEffect::Stroke) {}
 };

@@ -1363,13 +1363,18 @@ void LottieBuilder::updateText(LottieLayer* layer, float frameNo)
     }
 }
 
+// true if updateMasks() wraps the layer scene with an intermediate scene
+static bool _intermediate(LottieLayer* layer)
+{
+    return !layer->masks.empty() && (layer->matteTarget || layer->type == LottieLayer::Precomp);
+}
 
 void LottieBuilder::updateMasks(LottieLayer* layer, float frameNo)
 {
     if (layer->masks.empty()) return;
 
     //Introduce an intermediate scene for embracing matte + masking or precomp clipping + masking replaced by clipping
-    if (layer->matteTarget || layer->type == LottieLayer::Precomp) {
+    if (_intermediate(layer)) {
         auto scene = Scene::gen();
         scene->add(layer->scene);
         layer->scene = scene;
@@ -1442,13 +1447,13 @@ bool LottieBuilder::updateMatte(LottieComposition* comp, float frameNo, LottieLa
     return true;
 }
 
-
-void LottieBuilder::updateStrokeEffect(LottieLayer* layer, LottieFxStroke* effect, float frameNo)
+void LottieBuilder::updateStrokeEffect(LottieLayer* layer, LottieFxStroke* effect, float frameNo, uint8_t quality)
 {
     if (layer->masks.count == 0) return;
 
+    // the pooled shape might carry the properties of its previous use
     auto shape = layer->pooling();
-    shape->reset();
+    to<ShapeImpl>(shape)->reset();
 
     //FIXME: all mask
     if (effect->allMask(frameNo)) {
@@ -1460,6 +1465,51 @@ void LottieBuilder::updateStrokeEffect(LottieLayer* layer, LottieFxStroke* effec
         auto idx = static_cast<uint32_t>(effect->mask(frameNo) - 1);
         if (idx < 0 || idx >= layer->masks.count) return;
         layer->masks[idx]->pathset(frameNo, to<ShapeImpl>(shape)->rs.path, nullptr, tween, exps);
+    }
+
+    // paint the brush along the mask paths by the paint style
+    auto style = effect->style(frameNo);
+    if (style >= 1 && style <= 3) {
+        auto size = effect->size(frameNo);
+        auto color = effect->color(frameNo);
+        shape->trimpath(effect->begin(frameNo) * 0.01f, effect->end(frameNo) * 0.01f);
+        shape->strokeFill(color.r, color.g, color.b, (uint8_t)(tvg::clamp(effect->opacity(frameNo), 0.0f, 1.0f) * 255.0f));
+        shape->strokeJoin(StrokeJoin::Round);
+        shape->strokeCap(StrokeCap::Round);
+        shape->strokeWidth(size * 2.0f);
+
+        auto brush = Scene::gen();
+        brush->add(shape);
+
+        // soften the brush edge by the hardness
+        auto softness = size * (1.0f - tvg::clamp(effect->hardness(frameNo), 0.0f, 1.0f));
+        if (softness > 0.0f) brush->add(SceneEffect::GaussianBlur, (double)(softness * 0.5f), 0, 0, quality);
+
+        // draw the brush in the scene of the layer content, inside the layer transform and matte
+        auto scene = _intermediate(layer) ? static_cast<Scene*>(layer->scene->paints().front()) : layer->scene;
+
+        if (style == 3) {
+            // reveal original image: show the layer content only through the brush
+            auto content = Scene::gen();
+            while (!scene->paints().empty()) {
+                auto paint = scene->paints().front();
+                paint->ref();
+                scene->remove(paint);
+                content->add(paint);
+                paint->unref();
+            }
+            content->mask(brush, MaskMethod::Alpha);
+            scene->add(content);
+        } else {
+            // on transparent: draw the brush only. The layer masks clip the removed content, not the brush.
+            if (style == 2) {
+                scene->remove();
+                layer->scene->mask(nullptr, MaskMethod::None);
+            }
+            // on original image: draw the brush over the layer content
+            scene->add(brush);
+        }
+        return;
     }
 
     shape->transform(layer->cache.matrix);
@@ -1520,7 +1570,7 @@ void LottieBuilder::updateEffect(LottieLayer* layer, float frameNo, uint8_t qual
             }
             case LottieEffect::Stroke: {
                 auto effect = static_cast<LottieFxStroke*>(p);
-                updateStrokeEffect(layer, effect, frameNo);
+                updateStrokeEffect(layer, effect, frameNo, quality);
                 break;
             }
             case LottieEffect::Tritone: {
