@@ -757,6 +757,18 @@ static bool _genRle(RleWorker& rw)
     return true;
 }
 
+// the pixel steps along the control polygon estimate the cells the outline crosses
+static uint32_t _estimateCells(const SwOutline* outline, uint64_t limit)
+{
+    auto estimate = uint64_t(outline->out.count);
+    auto prev = outline->out[0];
+    for (auto& pt : outline->out) {
+        estimate += abs((pt.x >> 6) - (prev.x >> 6)) + abs((pt.y >> 6) - (prev.y >> 6));
+        if (estimate >= limit) return uint32_t(limit);
+        prev = pt;
+    }
+    return uint32_t(estimate);
+}
 
 /************************************************************************/
 /* External Class Implementation                                        */
@@ -768,7 +780,15 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
   
     RleWorker rw;
     auto cellPool = mpool->cell(tid);
-    auto reqSize = uint32_t(std::max(bbox.w(), bbox.h()) * 0.75f) * sizeof(SwCell);  //experimental decision
+    auto cells = uint32_t(std::max(bbox.w(), bbox.h()) * 0.75f);  // experimental decision
+    // a complex outline may need far more cells, size one band for them (up to INT16_MAX) to avoid
+    // re-walking it per small band. The default pool already holds every cell of a small box,
+    // a cell per pixel plus x = -1 on each row.
+    auto grid = (uint64_t(bbox.w()) + 1) * bbox.h();
+    if (outline->out.count >= 64 && grid > SwCellPool::DEFAULT_POOL_SIZE / sizeof(SwCell)) {
+        cells = std::max(cells, _estimateCells(outline, std::min(grid, uint64_t(INT16_MAX))));
+    }
+    auto reqSize = cells * sizeof(SwCell);
 
     // grow by 1.25x and align to multiple of sizeof(SwCell)
     if (reqSize > cellPool->size) {
