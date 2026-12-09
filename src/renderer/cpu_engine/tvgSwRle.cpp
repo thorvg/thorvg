@@ -191,6 +191,10 @@
 #include <limits.h>
 #include "tvgSwCommon.h"
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 /************************************************************************/
 /* Internal Class Implementation                                        */
 /************************************************************************/
@@ -233,7 +237,9 @@ struct RleWorker
     ptrdiff_t cellsCnt;
 
     DenseCell* dense;  // a cell per pixel (x + 1, y), or nullptr for the sorted cell rows
+    uint32_t* filled;  // a bit per dense cell, set once it is written
     int32_t stride;
+    int32_t words;  // filled words per row
 
     SwPoint pos;
 
@@ -410,15 +416,39 @@ static void _sweep(RleWorker& rw)
     }
 }
 
+// the index of the lowest set bit, bits must not be zero
+static inline int32_t _lowestBit(uint32_t bits)
+{
+#if defined(_MSC_VER)
+    unsigned long idx;
+    _BitScanForward(&idx, bits);
+    return int32_t(idx);
+#elif defined(__GNUC__) || defined(__clang__)
+    return __builtin_ctz(bits);
+#else
+    int32_t idx = 0;
+    while (!(bits & 1)) {
+        bits >>= 1;
+        ++idx;
+    }
+    return idx;
+#endif
+}
+
 static void _sweepDense(RleWorker& rw)
 {
     for (int y = 0; y < rw.cellYCnt; ++y) {
         auto cover = 0;
         auto x = 0;
-        auto cell = rw.dense + y * rw.stride;
+        auto cells = rw.dense + y * rw.stride;
+        auto filled = rw.filled + y * rw.words;
 
-        for (int32_t i = 0; i < rw.stride; ++i, ++cell) {
-            if (cell->area | cell->cover) _sweepCell(rw, i - 1, y, cell->area, cell->cover, x, cover);
+        // visit the written cells only, in x order
+        for (int32_t w = 0; w < rw.words; ++w) {
+            for (auto bits = filled[w]; bits; bits &= bits - 1) {
+                auto i = w * 32 + _lowestBit(bits);
+                _sweepCell(rw, i - 1, y, cells[i].area, cells[i].cover, x, cover);
+            }
         }
 
         if (cover != 0) _horizLine(rw, x, y, cover * (ONE_PIXEL * 2), rw.cellXCnt - x);
@@ -469,9 +499,18 @@ static bool _recordCell(RleWorker& rw)
 {
     if (rw.area | rw.cover) {
         if (rw.dense) {
-            auto cell = rw.dense + rw.cellPos.y * rw.stride + rw.cellPos.x + 1;
-            cell->area += rw.area;
-            cell->cover += rw.cover;
+            auto i = rw.cellPos.x + 1;
+            auto cell = rw.dense + rw.cellPos.y * rw.stride + i;
+            auto& bits = rw.filled[rw.cellPos.y * rw.words + (i >> 5)];
+            auto bit = 1u << (i & 31);
+            // the grid is not cleared, the first write overwrites the stale cell
+            if (bits & bit) {
+                cell->area += rw.area;
+                cell->cover += rw.cover;
+            } else {
+                bits |= bit;
+                *cell = {rw.area, rw.cover};
+            }
             return true;
         }
         auto cell = _findCell(rw);
@@ -826,6 +865,7 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
     // re-walking it per small band. The default pool already holds every cell of a small box,
     // a cell per pixel plus x = -1 on each row.
     auto grid = (uint64_t(bbox.w()) + 1) * bbox.h();
+    auto words = (bbox.w() + 32) / 32;  // the grid row mask, a bit per cell
     auto dense = false;
     if (outline->out.count >= 64 && grid > SwCellPool::DEFAULT_POOL_SIZE / sizeof(SwCell)) {
         // crossing every row 20 times or more on average makes the sorted rows slow to update,
@@ -835,7 +875,7 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
         cells = std::max(cells, _estimateCells(outline, std::min(grid, uint64_t(INT16_MAX)), crossLimit, crossings));
         dense = crossLimit > 0 && crossings >= crossLimit;
     }
-    auto reqSize = dense ? grid * sizeof(DenseCell) : cells * sizeof(SwCell);
+    auto reqSize = dense ? grid * sizeof(DenseCell) + uint64_t(words) * bbox.h() * sizeof(uint32_t) : cells * sizeof(SwCell);
 
     // grow by 1.25x and align to multiple of sizeof(SwCell)
     if (reqSize > cellPool->size) {
@@ -871,8 +911,10 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
     // one walk over the whole box, each cell is updated in place
     if (dense) {
         rw.dense = reinterpret_cast<DenseCell*>(rw.buffer);
+        rw.filled = reinterpret_cast<uint32_t*>(rw.dense + grid);
         rw.stride = rw.cellXCnt + 1;
-        memset(rw.dense, 0, grid * sizeof(DenseCell));
+        rw.words = words;
+        memset(rw.filled, 0, words * bbox.h() * sizeof(uint32_t));
         if (_genRle(rw)) {
             _sweepDense(rw);
             return rw.rle;
