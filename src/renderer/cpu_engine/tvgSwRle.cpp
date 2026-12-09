@@ -279,11 +279,11 @@ static inline SwPoint FRACT(const SwPoint& pt)
 // Approximate sqrt(x*x+y*y) using the `alpha max plus beta min' algorithm.
 // We use alpha = 1, beta = 3/8, giving us results with a largest error
 // less than 7% compared to the exact value.
-static inline int32_t HYPOT(SwPoint pt)
+static inline int64_t HYPOT(SwPoint pt)
 {
     if (pt.x < 0) pt.x = -pt.x;
     if (pt.y < 0) pt.y = -pt.y;
-    return ((pt.x > pt.y) ? (pt.x + (3 * pt.y >> 3)) : (pt.y + (3 * pt.x >> 3)));
+    return ((pt.x > pt.y) ? (pt.x + (static_cast<int64_t>(3) * pt.y >> 3)) : (pt.y + (static_cast<int64_t>(3) * pt.x >> 3)));
 }
 
 static void _splitCubic(SwPoint* base)
@@ -673,24 +673,25 @@ static bool _cubicTo(RleWorker& rw, const SwPoint& ctrl1, const SwPoint& ctrl2, 
             auto diff = arc[3] - arc[0];
             auto L = HYPOT(diff);
 
+            auto diff1 = arc[1] - arc[0];
+            auto diff2 = arc[2] - arc[0];
+
             //avoid possible arithmetic overflow below by splitting
-            if (L > SHRT_MAX) goto split;
+            if ((L | abs(diff1.x) | abs(diff1.y) | abs(diff2.x) | abs(diff2.y)) > SHRT_MAX) goto split;
 
             //max deviation may be as much as (s/L) * 3/4 (if Hain's v = 1)
             auto sLimit = L * (ONE_PIXEL / 6);
 
-            auto diff1 = arc[1] - arc[0];
             if (abs(diff.y * diff1.x - diff.x * diff1.y) > sLimit) goto split;
 
             //s is L * the perpendicular distance from P2 to the line P0 - P3
-            auto diff2 = arc[2] - arc[0];
             if (abs(diff.y * diff2.x - diff.x * diff2.y) > sLimit) goto split;
 
             /* Split super curvy segments where the off points are so far
             from the chord that the angles P0-P1-P3 or P0-P2-P3 become
             acute as detected by appropriate dot products */
-            if (diff1.x * (diff1.x - diff.x) + diff1.y * (diff1.y - diff.y) > 0 ||
-                diff2.x * (diff2.x - diff.x) + diff2.y * (diff2.y - diff.y) > 0)
+            if (diff1.x * (diff1.x - diff.x) > -diff1.y * (diff1.y - diff.y) ||
+                diff2.x * (diff2.x - diff.x) > -diff2.y * (diff2.y - diff.y))
                 goto split;
 
             //no reason to split

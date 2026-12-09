@@ -29,12 +29,16 @@
 
 void utilExport(SwOutline* outline, const Matrix& transform, BBox& bbox)
 {
+    // the range in which rle neither overflows nor exceeds its subdivision stacks
+    // int32: 31 - 8 (fraction) - 1 (point difference) = 22 bits
+    constexpr auto LIMIT = static_cast<float>((1 << 22) - 1);
+
     outline->out.reserve(outline->path->pts.count);
 
     bbox = {{FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX}};
 
     for (auto& pt : outline->path->pts) {
-        auto t = pt * transform;
+        auto t = tvg::min({LIMIT, LIMIT}, tvg::max({-LIMIT, -LIMIT}, pt * transform));
         if (bbox.min.x > t.x) bbox.min.x = t.x;
         if (bbox.max.x < t.x) bbox.max.x = t.x;
         if (bbox.min.y > t.y) bbox.min.y = t.y;
