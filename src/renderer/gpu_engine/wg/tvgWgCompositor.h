@@ -101,6 +101,7 @@ private:
     void clipShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
 
     // strokes
+    void markStroke(WgContext& context, WgShape* rdata);
     void stencilStrokes(WgContext& context, WgShape* rdata);
     void drawStrokes(WgContext& context, WgShape* rdata);
     void blendStrokes(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
