@@ -241,7 +241,8 @@ bool TtfReader::convert(RenderPath& path, SfntGlyph& glyph, uint32_t glyphOffset
             for (uint32_t i = 0; i < cntrsCnt; ++i) {
                 // contour must start with move to
                 auto offCurve = !(flags[begin] & ON_CURVE);
-                auto ptsBegin = offCurve ? (pts[begin] + pts[endPts[i]]) * 0.5f : pts[begin];
+                auto ptsBegin = pts[begin];
+                if (offCurve) ptsBegin = (flags[endPts[i]] & ON_CURVE) ? pts[endPts[i]] : (pts[begin] + pts[endPts[i]]) * 0.5f;
                 path.moveTo(ptsBegin);
                 auto cnt = endPts[i] - begin + 1;
                 for (uint32_t x = 1; x < cnt; ++x) {
