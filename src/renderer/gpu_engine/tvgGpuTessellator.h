@@ -39,7 +39,8 @@ struct GpuFill
     }
 };
 
-GpuFill gpuTessellateFill(const RenderPath& path, Array<Point>& vertices, Array<uint32_t>& indices);
+GpuFill gpuTessellateFill(const RenderPath& path, Array<Point>& vertices, Array<uint32_t>& indices, float qualityScale = 1.0f);
+bool gpuStrokeOutline(const RenderShape& shape, const RenderPath& preparedPath, bool dashed, float qualityScale, Array<Point>& vertices, Array<uint32_t>& indices, GpuFill& result);
 
 }  // namespace tvg
 

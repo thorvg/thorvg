@@ -35,12 +35,12 @@ bool GlIntersector::intersect(const tvg::Array<tvg::RenderData>& clips, const Po
     for (auto& c : clips) {
         auto clip = static_cast<const GlShape*>(c);
         const auto& geometry = clip->geometry;
-        if (clip->valid.fill) {
+        if (!geometry.stroke.vertex.empty()) {
+            auto p = pt * geometry.itransform();
+            if (!geometry.strokeBBox.inside(p) || !gpuPointInStrokeMesh(p, geometry.stroke.vertex.data, geometry.stroke.index.data, geometry.stroke.index.count, geometry.strokeNonZero)) return false;
+        } else {
             auto p = geometry.fillWorld ? pt : pt * geometry.itransform();
             if (!geometry.fillBBox.inside(p) || !gpuPointInFillMesh(p, geometry.fill.vertex.data, geometry.fill.index.data, geometry.fill.index.count, geometry.fillRule)) return false;
-        } else if (clip->valid.stroke) {
-            auto p = pt * geometry.itransform();
-            if (!geometry.strokeBBox.inside(p) || !gpuPointInAnyMesh(p, geometry.stroke.vertex.data, geometry.stroke.index.data, geometry.stroke.index.count)) return false;
         }
     }
     return true;
@@ -69,7 +69,7 @@ bool GlIntersector::intersect(const GlShape* shape, const RenderRegion& region)
             }
             if (!hit && validStroke) {
                 auto p = pt * itransform;
-                hit = geometry.strokeBBox.inside(p) && gpuPointInAnyMesh(p, geometry.stroke.vertex.data, geometry.stroke.index.data, geometry.stroke.index.count);
+                hit = geometry.strokeBBox.inside(p) && gpuPointInStrokeMesh(p, geometry.stroke.vertex.data, geometry.stroke.index.data, geometry.stroke.index.count, geometry.strokeNonZero);
             }
             if (hit && intersect(shape->clips, pt)) return true;
         }
@@ -191,10 +191,18 @@ bool GlGeometry::tesselateStroke(const RenderShape& rshape)
     if (!std::isfinite(strokeRenderWidth)) return false; // Invalid stroke render width when width and quality scale are finite but their product is not finite.
 
     // Keep stroke vertices local; GL applies model later through uViewMatrix.
-    Stroker stroker(&stroke, strokeWidth, rshape.strokeCap(), rshape.strokeJoin(), rshape.strokeMiterlimit(), qualityScale);
     auto& dashed = RenderPath::scratch();
-    if (gpuStrokeDash(rshape, dashed, nullptr)) stroker.run(dashed);
-    else stroker.run(optStrokePath);
+    auto hasDash = gpuStrokeDash(rshape, dashed, nullptr);
+    const auto& path = hasDash ? dashed : optStrokePath;
+    GpuFill outline;
+    strokeNonZero = gpuStrokeOutline(rshape, path, hasDash, qualityScale, stroke.vertex, stroke.index, outline);
+    if (strokeNonZero) {
+        strokeBBox = outline.bounds();
+        return true;
+    }
+
+    Stroker stroker(&stroke, strokeWidth, rshape.strokeCap(), rshape.strokeJoin(), rshape.strokeMiterlimit(), qualityScale);
+    stroker.run(path);
     strokeBBox = stroker.bounds();
     strokeDirect = stroker.overlapFree;
     return true;
@@ -254,7 +262,10 @@ void GlGeometry::draw(GlRenderTask* task, GlStageBuffer* gpuBuffer, RenderUpdate
 
 GlStencilMode GlGeometry::stencilMode(RenderUpdateFlag flag) const
 {
-    if (flag & (RenderUpdateFlag::Stroke | RenderUpdateFlag::GradientStroke)) return strokeDirect ? GlStencilMode::None : GlStencilMode::Stroke;
+    if (flag & (RenderUpdateFlag::Stroke | RenderUpdateFlag::GradientStroke)) {
+        if (strokeNonZero) return GlStencilMode::FillNonZero;
+        return strokeDirect ? GlStencilMode::None : GlStencilMode::Stroke;
+    }
     if (flag & RenderUpdateFlag::Image) return GlStencilMode::None;
 
     if (convex) return GlStencilMode::None;
