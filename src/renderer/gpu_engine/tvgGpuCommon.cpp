@@ -884,6 +884,13 @@ bool gpuPointInAnyMesh(const Point& p, const Point* vertices, const uint32_t* in
     return false;
 }
 
+
+bool gpuPointInStrokeMesh(const Point& p, const Point* vertices, const uint32_t* indices, uint32_t count, bool winding)
+{
+    if (winding) return gpuPointInFillMesh(p, vertices, indices, count, FillRule::NonZero);
+    return gpuPointInAnyMesh(p, vertices, indices, count);
+}
+
 // The fill mesh is the stencil geometry: a triangle fan per contour. The stencil adds +1/-1 per triangle by its
 // orientation (NonZero) or flips per triangle (EvenOdd). Summing the signed edge crossings of every triangle gives
 // the same winding, because the fan's inner edges are crossed once in each direction and cancel out. Each crossing
