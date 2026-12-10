@@ -46,7 +46,6 @@ class WgStroker
 public:
     WgStroker(WgMesh* buffer, float width, StrokeCap cap, StrokeJoin join = StrokeJoin::Bevel, float miterLimit = 4.0f, float qualityScale = 1.0f);
     void run(const RenderPath& path, bool thinFill = false);
-    RenderRegion bounds() const;
     BBox getBBox() const;
     bool overlapFree;
 

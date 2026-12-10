@@ -165,7 +165,7 @@ bool gpuStrokeOutline(const RenderShape& shape, const RenderPath& preparedPath, 
     // Below four pixels, a contour that fits inside the stroke is only a few pixels across, so skip the scan.
     constexpr auto MIN_OUTLINE_WIDTH_PX = 4.0f;
     auto width = shape.strokeWidth();
-    if (shape.strokeJoin() != StrokeJoin::Round || width * qualityScale < MIN_OUTLINE_WIDTH_PX) return false;
+    if (width * qualityScale < MIN_OUTLINE_WIDTH_PX) return false;
 
     // Check closure here because dashing can split a closed curve into open pieces after gpuOptimize().
     const auto& path = (dashed || shape.trimpath()) ? preparedPath : shape.path;
@@ -193,7 +193,8 @@ bool gpuStrokeOutline(const RenderShape& shape, const RenderPath& preparedPath, 
     StrokeOutline stroke{};
     stroke.width = width * 0.5f * outlineScale;
     stroke.cap = shape.strokeCap();
-    stroke.join = StrokeJoin::Round;
+    stroke.join = shape.strokeJoin();
+    stroke.miterlimit = shape.strokeMiterlimit();
     stroke.borders[0] = &borders[0];
     stroke.borders[1] = &borders[1];
 
