@@ -26,6 +26,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/thorvg-python?color=orange)](https://pypi.org/project/thorvg-python/)
 [![Crates.io](https://img.shields.io/crates/v/thorvg?color=orange)](https://crates.io/crates/thorvg)
 [![Debian](https://img.shields.io/debian/v/libthorvg-dev/forky?color=orange)](https://packages.debian.org/forky/libthorvg-dev)
+[![Packagist](https://img.shields.io/badge/packagist-lastest-F28D1A?color=orange)](https://packagist.org/packages/php-io-extensions/thorvg)
 <br>
 
 # ThorVG
