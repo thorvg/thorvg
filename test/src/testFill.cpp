@@ -39,6 +39,11 @@ TEST_CASE("Filling Creation", "[tvgFill]")
     REQUIRE(radial);
 
     REQUIRE(radial->type() == Type::RadialGradient);
+
+    auto conic = unique_ptr<ConicGradient>(ConicGradient::gen());
+    REQUIRE(conic);
+
+    REQUIRE(conic->type() == Type::ConicGradient);
 }
 
 TEST_CASE("Common Filling", "[tvgFill]")
@@ -179,6 +184,32 @@ TEST_CASE("Radial Filling", "[tvgFill]")
     REQUIRE(fr == 0.0f);
 }
 
+TEST_CASE("Conic Filling", "[tvgFill]")
+{
+    auto fill = unique_ptr<ConicGradient>(ConicGradient::gen());
+    REQUIRE(fill);
+
+    float cx, cy, angle;
+    REQUIRE(fill->conic(nullptr, nullptr, nullptr) == Result::Success);
+    REQUIRE(fill->conic(&cx, &cy, &angle) == Result::Success);
+    REQUIRE(cx == Approx(0.0f).margin(0.000001));
+    REQUIRE(cy == Approx(0.0f).margin(0.000001));
+    REQUIRE(angle == Approx(0.0f).margin(0.000001));
+
+    REQUIRE(fill->conic(-10.0f, 20.0f, -45.0f) == Result::Success);
+    REQUIRE(fill->conic(&cx, nullptr, &angle) == Result::Success);
+    REQUIRE(cx == Approx(-10.0f).margin(0.000001));
+    REQUIRE(angle == Approx(-45.0f).margin(0.000001));
+    REQUIRE(fill->conic(nullptr, &cy) == Result::Success);
+    REQUIRE(cy == Approx(20.0f).margin(0.000001));
+
+    REQUIRE(fill->conic(100.0f, 120.0f) == Result::Success);
+    REQUIRE(fill->conic(&cx, &cy, &angle) == Result::Success);
+    REQUIRE(cx == Approx(100.0f).margin(0.000001));
+    REQUIRE(cy == Approx(120.0f).margin(0.000001));
+    REQUIRE(angle == Approx(0.0f).margin(0.000001));
+}
+
 TEST_CASE("Linear Filling Duplication", "[tvgFill]")
 {
     auto fill = unique_ptr<LinearGradient>(LinearGradient::gen());
@@ -289,4 +320,48 @@ TEST_CASE("Radial Filling Duplication", "[tvgFill]")
     REQUIRE(mDup.e31 == Approx(m.e31).margin(0.000001));
     REQUIRE(mDup.e32 == Approx(m.e32).margin(0.000001));
     REQUIRE(mDup.e33 == Approx(m.e33).margin(0.000001));
+}
+
+TEST_CASE("Conic Filling Duplication", "[tvgFill]")
+{
+    auto fill = unique_ptr<ConicGradient>(ConicGradient::gen());
+    REQUIRE(fill);
+
+    const Fill::ColorStop stops[] = {{0.0f, 50, 25, 100, 128}, {1.0f, 100, 200, 50, 255}};
+    const auto transform = Matrix{2.0f, 0.5f, 10.0f, -0.25f, 1.0f, 20.0f, 0.0f, 0.0f, 1.0f};
+    REQUIRE(fill->colorStops(stops, 2) == Result::Success);
+    REQUIRE(fill->conic(100.0f, 120.0f, 45.0f) == Result::Success);
+    REQUIRE(fill->transform(transform) == Result::Success);
+
+    auto dup = unique_ptr<Fill>(fill->duplicate());
+    REQUIRE(dup);
+    REQUIRE(dup->type() == Type::ConicGradient);
+    REQUIRE(dup->spread() == FillSpread::Pad);
+
+    float cx, cy, angle;
+    REQUIRE(static_cast<ConicGradient*>(dup.get())->conic(&cx, &cy, &angle) == Result::Success);
+    REQUIRE(cx == Approx(100.0f).margin(0.000001));
+    REQUIRE(cy == Approx(120.0f).margin(0.000001));
+    REQUIRE(angle == Approx(45.0f).margin(0.000001));
+
+    const Fill::ColorStop* copied = nullptr;
+    REQUIRE(dup->colorStops(&copied) == 2);
+    REQUIRE(copied);
+    for (uint32_t i = 0; i < 2; ++i) {
+        REQUIRE(copied[i].offset == Approx(stops[i].offset).margin(0.000001));
+        REQUIRE(copied[i].r == stops[i].r);
+        REQUIRE(copied[i].g == stops[i].g);
+        REQUIRE(copied[i].b == stops[i].b);
+    }
+
+    const auto m = dup->transform();
+    REQUIRE(m.e11 == Approx(transform.e11).margin(0.000001));
+    REQUIRE(m.e12 == Approx(transform.e12).margin(0.000001));
+    REQUIRE(m.e13 == Approx(transform.e13).margin(0.000001));
+    REQUIRE(m.e21 == Approx(transform.e21).margin(0.000001));
+    REQUIRE(m.e22 == Approx(transform.e22).margin(0.000001));
+    REQUIRE(m.e23 == Approx(transform.e23).margin(0.000001));
+    REQUIRE(m.e31 == Approx(transform.e31).margin(0.000001));
+    REQUIRE(m.e32 == Approx(transform.e32).margin(0.000001));
+    REQUIRE(m.e33 == Approx(transform.e33).margin(0.000001));
 }
