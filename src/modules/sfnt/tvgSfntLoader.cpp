@@ -198,17 +198,6 @@ static void _build(const RenderPath& in, const Point& cursor, const Point& offse
 }
 
 
-static void _align(const Point& align, const Point& box, const Point& cursor, uint32_t begin, uint32_t end, RenderPath& out)
-{
-    if (align.x > 0.0f || align.y > 0.0f) {
-        auto shift = (box - cursor) * align;
-        for (auto p = out.pts.data + begin; p < out.pts.data + end; p++) {
-            *p += shift;
-        }
-    }
-}
-
-
 static void _alignX(float align, float box, float x, uint32_t begin, uint32_t end, RenderPath& out)
 {
     if (align > 0.0f) {
@@ -220,16 +209,6 @@ static void _alignX(float align, float box, float x, uint32_t begin, uint32_t en
 }
 
 
-static void _alignY(float align, float box, float y, uint32_t begin, uint32_t end, RenderPath& out)
-{
-    if (align > 0.0f) {
-        auto shift = (box - y) * align;
-        for (auto p = out.pts.data + begin; p < out.pts.data + end; p++) {
-            p->y += shift;
-        }
-    }
-}
-
 uint32_t SfntLoader::feedLine(FontMetrics& fm, float box, float x, uint32_t begin, uint32_t end, Point& cursor, RenderPath& out)
 {
     _alignX(fm.align.x, box, x, begin, end, out); //align the given line
@@ -237,6 +216,20 @@ uint32_t SfntLoader::feedLine(FontMetrics& fm, float box, float x, uint32_t begi
     cursor.y += reader->metrics.hhea.advance * fm.spacing.y;
     ++fm.lines;
     return out.pts.count;
+}
+
+void SfntLoader::align(FontMetrics& fm, const Point& box, float x, uint32_t line, RenderPath& out)
+{
+    fm.size.y = height(fm.lines, fm.spacing.y);
+    auto shift = (box - Point{x, fm.size.y}) * fm.align;
+    if (fm.align.y > 0.0f) {
+        for (uint32_t i = 0; i < line; ++i)
+            out.pts[i].y += shift.y;
+    }
+    if (fm.align.x > 0.0f || fm.align.y > 0.0f) {
+        for (uint32_t i = line; i < out.pts.count; ++i)
+            out.pts[i] += shift;
+    }
 }
 
 void SfntLoader::clear()
@@ -303,9 +296,7 @@ void SfntLoader::wrapNone(FontMetrics& fm, const Point& box, const char* utf8, c
         if (!engine->baseGlyph) engine->baseGlyph = rtgm;
         ltgm = rtgm;
     }
-    fm.size.y = height(fm.lines, fm.spacing.y);
-    _alignY(fm.align.y, box.y, fm.size.y, 0, line, out); //before the last line
-    _align(fm.align, box, {cursor.x, fm.size.y}, line, out.pts.count, out);  //last line
+    align(fm, box, cursor.x, line, out);
 }
 
 void SfntLoader::wrapChar(FontMetrics& fm, const Point& box, const char* utf8, const char* end, RenderPath& out)
@@ -354,9 +345,7 @@ void SfntLoader::wrapChar(FontMetrics& fm, const Point& box, const char* utf8, c
         //store the base glyph width for italic transform
         if (!engine->baseGlyph) engine->baseGlyph = rtgm;
     }
-    fm.size.y = height(fm.lines, fm.spacing.y);
-    _alignY(fm.align.y, box.y, fm.size.y, 0, line, out); //before the last line
-    _align(fm.align, box, {cursor.x, fm.size.y}, line, out.pts.count, out);  //last line
+    align(fm, box, cursor.x, line, out);
 }
 
 void SfntLoader::wrapWord(FontMetrics& fm, const Point& box, const char* utf8, const char* end, RenderPath& out, bool smart)
@@ -455,9 +444,7 @@ void SfntLoader::wrapWord(FontMetrics& fm, const Point& box, const char* utf8, c
         if (!engine->baseGlyph) engine->baseGlyph = rtgm;
         ltgm = rtgm;
     }
-    fm.size.y = height(fm.lines, fm.spacing.y);
-    _alignY(fm.align.y, box.y, fm.size.y, 0, line, out); //before the last line
-    _align(fm.align, box, {cursor.x, fm.size.y}, line, out.pts.count, out);  //last line
+    align(fm, box, cursor.x, line, out);
 }
 
 void SfntLoader::wrapEllipsis(FontMetrics& fm, const Point& box, const char* utf8, const char* end, RenderPath& out)
@@ -531,9 +518,7 @@ void SfntLoader::wrapEllipsis(FontMetrics& fm, const Point& box, const char* utf
 
         ltgm = rtgm;
     }
-    fm.size.y = height(fm.lines, fm.spacing.y);
-    _alignY(fm.align.y, box.y, fm.size.y, 0, line, out); //before the last line
-    _align(fm.align, box, {cursor.x, fm.size.y}, line, out.pts.count, out);  //last line
+    align(fm, box, cursor.x, line, out);
 }
 
 Result SfntLoader::gen(uint8_t* data, uint32_t size, SfntReader*& out)
