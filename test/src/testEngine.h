@@ -250,6 +250,18 @@ inline void filling(Canvas* canvas)
             REQUIRE(shape2->blend(method) == Result::Success);
             if (maskOp != MaskMethod::None) REQUIRE(shape2->mask(mask(), maskOp) == Result::Success);
             REQUIRE(canvas->add(shape2) == Result::Success);
+
+            // Conic Gradient
+            auto conic = ConicGradient::gen();
+            REQUIRE(conic->colorStops(cs, 4) == Result::Success);
+            REQUIRE(conic->conic(25.0f, 25.0f, 45.0f) == Result::Success);
+
+            auto shape3 = Shape::gen();
+            REQUIRE(shape3->appendRect(0, 0, 50, 50, 5, 5) == Result::Success);
+            REQUIRE(shape3->fill(conic) == Result::Success);
+            REQUIRE(shape3->blend(method) == Result::Success);
+            if (maskOp != MaskMethod::None) REQUIRE(shape3->mask(mask(), maskOp) == Result::Success);
+            REQUIRE(canvas->add(shape3) == Result::Success);
         }
     }
 
