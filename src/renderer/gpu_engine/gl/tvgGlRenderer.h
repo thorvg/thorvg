@@ -137,6 +137,7 @@ struct GlRenderer : RenderMethod
     void drawClip(Array<RenderData>& clips, const RenderRegion& viewBounds);
 
     GlRenderPass* currentPass();
+    void addEffectSource(const GlDrawable& drawable, const RenderRegion& bounds);
 
     bool beginComplexBlending(const RenderRegion& vp, RenderRegion bounds);
     void endBlendingCompose(GlRenderTask* stencilTask);

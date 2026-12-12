@@ -323,14 +323,15 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
     if (viewBounds.invalid()) return;
 
     auto stroke = (flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke);
-    auto bbox = stroke ? gpuTransformBounds(shape.geometry.strokeBBox, shape.geometry.matrix) : shape.geometry.fillBBox;
-    bbox.intersect(viewBounds);
+    auto bounds = stroke ? gpuTransformBounds(shape.geometry.strokeBBox, shape.geometry.matrix) : shape.geometry.fillBBox;
+    auto bbox = RenderRegion::intersect(bounds, viewBounds);
     if (bbox.invalid()) return;
 
     auto viewRegion = viewportRegion(vp, bbox);
     auto stencilMode = shape.geometry.stencilMode(flag);
 
     if (!stroke && _nativeBlend(mBlendMethod) && stencilMode == GlStencilMode::None && shape.clips.empty()) {
+        if (c.a) addEffectSource(shape, bounds);
         mSolidBatch.draw(*this, shape, c, depth, viewRegion, viewportRegion(vp, viewBounds));
         return;
     }
@@ -352,6 +353,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
             a = MULTIPLY(a, static_cast<uint8_t>(alpha * 255));
         }
     }
+    if (a) addEffectSource(shape, bounds);
     RenderColor color = {c.r, c.g, c.b, a};
 
     // A copied destination can be overwritten repeatedly. Native blending
@@ -382,8 +384,8 @@ void GlRenderer::drawPrimitive(GlShape& shape, const Fill* fill, RenderUpdateFla
     if (viewBounds.invalid()) return;
 
     auto stroke = (flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke);
-    auto bbox = stroke ? gpuTransformBounds(shape.geometry.strokeBBox, shape.geometry.matrix) : shape.geometry.fillBBox;
-    bbox.intersect(viewBounds);
+    auto bounds = stroke ? gpuTransformBounds(shape.geometry.strokeBBox, shape.geometry.matrix) : shape.geometry.fillBBox;
+    auto bbox = RenderRegion::intersect(bounds, viewBounds);
     if (bbox.invalid()) return;
 
     const Fill::ColorStop* stops = nullptr;
@@ -424,6 +426,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const Fill* fill, RenderUpdateFla
         blendSource = BlendSource::ConicGradient;
     } else return;
 
+    addEffectSource(shape, bounds);
     auto task = createPrimitiveTask(taskType, blendSource, viewRegion, dstCopyFbo);
     auto viewMatrix = _viewMatrix(shape.geometry, currentPass()->getViewMatrix(), flag);
 
@@ -1069,14 +1072,15 @@ bool GlRenderer::postRender()
 }
 
 
-RenderCompositor* GlRenderer::target(const RenderRegion& region, TVG_UNUSED ColorSpace cs, TVG_UNUSED CompositionFlag flags)
+RenderCompositor* GlRenderer::target(const RenderRegion& region, TVG_UNUSED ColorSpace cs, CompositionFlag flags)
 {
     auto vp = region;
     if (currentPass()->isEmpty()) return nullptr;
 
     vp.intersect(currentPass()->getViewport());
 
-    mComposeStack.push(new GlCompositor(vp, flags));
+    auto track = !(flags & CompositionFlag::Masking) && ((flags & CompositionFlag::PostProcessing) || (!mComposeStack.empty() && mComposeStack.last()->trackSource));
+    mComposeStack.push(new GlCompositor(vp, flags, track));
     return mComposeStack.last();
 }
 
@@ -1108,6 +1112,11 @@ bool GlRenderer::endComposite(RenderCompositor* cmp)
     // end current render pass;
     auto curCmp = mComposeStack.pick();
     endRenderPass(curCmp);
+    if (!mComposeStack.empty() && mComposeStack.last()->trackSource) {
+        auto parent = mComposeStack.last();
+        if (!curCmp->trackSource) parent->trackSource = false;
+        else parent->source.add(curCmp->source);
+    }
     delete(curCmp);
 
     return true;
@@ -1121,18 +1130,28 @@ void GlRenderer::prepare(RenderEffect* effect, const Matrix& transform)
     if (mBlendPool.count < 2) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
 
     mEffect.update(effect, transform);
+    if (effect->valid) mEffect.region(effect);
 }
 
 
 bool GlRenderer::region(RenderEffect* effect)
 {
-    return mEffect.region(effect);
+    return !(effect->extend == RenderRegion{});
 }
 
 
-bool GlRenderer::render(TVG_UNUSED RenderCompositor* cmp, const RenderEffect* effect, TVG_UNUSED bool direct)
+bool GlRenderer::render(RenderCompositor* cmp, const RenderEffect* effect, TVG_UNUSED bool direct)
 {
-    return mEffect.render(const_cast<RenderEffect*>(effect), currentPass(), mBlendPool);
+    auto compositor = static_cast<GlCompositor*>(cmp);
+    auto& source = compositor->source;
+    auto ret = mEffect.render(const_cast<RenderEffect*>(effect), currentPass(), mBlendPool, compositor->trackSource ? source : RenderRegion{});
+    if (ret && compositor->trackSource && source.valid()) {
+        source.xMin += effect->extend.xMin;
+        source.yMin += effect->extend.yMin;
+        source.xMax += effect->extend.xMax;
+        source.yMax += effect->extend.yMax;
+    }
+    return ret;
 }
 
 
@@ -1165,6 +1184,15 @@ bool GlRenderer::blend(BlendMethod method)
 }
 
 
+void GlRenderer::addEffectSource(const GlDrawable& drawable, const RenderRegion& bounds)
+{
+    if (!drawable.opacity || mComposeStack.empty() || !mComposeStack.last()->trackSource) return;
+    auto cmp = mComposeStack.last();
+    if (!drawable.clips.empty() || !drawable.geometry.viewport.contained(cmp->bbox)) cmp->trackSource = false;
+    else if (bounds.valid()) cmp->source.add(bounds);
+}
+
+
 bool GlRenderer::renderImage(void* data)
 {
     auto image = static_cast<GlImage*>(data);
@@ -1178,6 +1206,9 @@ bool GlRenderer::renderImage(void* data)
     if (bbox.invalid()) return true;
     if (!image->geometry.drawable(RenderUpdateFlag::Image)) return true;
     if (_skipRender(image->clips)) return true;  // TODO: move this in prepare() stage?
+
+    auto& bounds = image->geometry.fillBBox;
+    if (bounds.intersected(bbox)) addEffectSource(*image, bounds);
 
     auto drawDepth = currentPass()->nextDrawDepth();
 
@@ -1194,7 +1225,7 @@ bool GlRenderer::renderImage(void* data)
     task->setDrawDepth(drawDepth);
     image->geometry.draw(task, &mGpuBuffer, RenderUpdateFlag::Image);
 
-    bool complexBlend = beginComplexBlending(bbox, image->geometry.bounds());
+    bool complexBlend = beginComplexBlending(bbox, bounds);
     if (complexBlend) vp = currentPass()->getViewport();
     task->setViewMatrix(currentPass()->getViewMatrix());
 
