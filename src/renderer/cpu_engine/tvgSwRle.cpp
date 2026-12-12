@@ -191,6 +191,10 @@
 #include <limits.h>
 #include "tvgSwCommon.h"
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 /************************************************************************/
 /* Internal Class Implementation                                        */
 /************************************************************************/
@@ -209,6 +213,12 @@ struct CellRow
     int16_t latest;
 };
 
+struct DenseCell
+{
+    int32_t area;
+    int32_t cover;
+};
+
 struct RleWorker
 {
     SwRle* rle;
@@ -225,6 +235,11 @@ struct RleWorker
     SwCell* cells;
     ptrdiff_t maxCells;
     ptrdiff_t cellsCnt;
+
+    DenseCell* dense;  // a cell per pixel (x + 1, y), or nullptr for the sorted cell rows
+    uint32_t* filled;  // a bit per dense cell, set once it is written
+    int32_t stride;
+    int32_t words;  // filled words per row
 
     SwPoint pos;
 
@@ -372,6 +387,14 @@ static void _horizLine(RleWorker& rw, int32_t x, int32_t y, int32_t area, int32_
     rle->spans.next() = {x, y,  aCount + xOver, (uint8_t)coverage};
 }
 
+static inline void _sweepCell(RleWorker& rw, int32_t cx, int32_t y, int32_t carea, int32_t ccover, int32_t& x, int32_t& cover)
+{
+    if (cx > x && cover != 0) _horizLine(rw, x, y, cover * (ONE_PIXEL * 2), cx - x);
+    cover += ccover;
+    auto area = cover * (ONE_PIXEL * 2) - carea;
+    if (area != 0 && cx >= 0) _horizLine(rw, cx, y, area, 1);
+    x = cx + 1;
+}
 
 static void _sweep(RleWorker& rw)
 {
@@ -386,17 +409,51 @@ static void _sweep(RleWorker& rw)
         while (next >= 0) {
             auto cell = cells + next;
             next = cell->next;
-            if (cell->x > x && cover != 0) _horizLine(rw, x, y, cover * (ONE_PIXEL * 2), cell->x - x);
-            cover += cell->cover;
-            auto area = cover * (ONE_PIXEL * 2) - cell->area;
-            if (area != 0 && cell->x >= 0) _horizLine(rw, cell->x, y, area, 1);
-            x = cell->x + 1;
+            _sweepCell(rw, cell->x, y, cell->area, cell->cover, x, cover);
         }
 
         if (cover != 0) _horizLine(rw, x, y, cover * (ONE_PIXEL * 2), rw.cellXCnt - x);
     }
 }
 
+// the index of the lowest set bit, bits must not be zero
+static inline int32_t _lowestBit(uint32_t bits)
+{
+#if defined(_MSC_VER)
+    unsigned long idx;
+    _BitScanForward(&idx, bits);
+    return int32_t(idx);
+#elif defined(__GNUC__) || defined(__clang__)
+    return __builtin_ctz(bits);
+#else
+    int32_t idx = 0;
+    while (!(bits & 1)) {
+        bits >>= 1;
+        ++idx;
+    }
+    return idx;
+#endif
+}
+
+static void _sweepDense(RleWorker& rw)
+{
+    for (int y = 0; y < rw.cellYCnt; ++y) {
+        auto cover = 0;
+        auto x = 0;
+        auto cells = rw.dense + y * rw.stride;
+        auto filled = rw.filled + y * rw.words;
+
+        // visit the written cells only, in x order
+        for (int32_t w = 0; w < rw.words; ++w) {
+            for (auto bits = filled[w]; bits; bits &= bits - 1) {
+                auto i = w * 32 + _lowestBit(bits);
+                _sweepCell(rw, i - 1, y, cells[i].area, cells[i].cover, x, cover);
+            }
+        }
+
+        if (cover != 0) _horizLine(rw, x, y, cover * (ONE_PIXEL * 2), rw.cellXCnt - x);
+    }
+}
 
 static SwCell* _findCell(RleWorker& rw)
 {
@@ -441,6 +498,21 @@ static SwCell* _findCell(RleWorker& rw)
 static bool _recordCell(RleWorker& rw)
 {
     if (rw.area | rw.cover) {
+        if (rw.dense) {
+            auto i = rw.cellPos.x + 1;
+            auto cell = rw.dense + rw.cellPos.y * rw.stride + i;
+            auto& bits = rw.filled[rw.cellPos.y * rw.words + (i >> 5)];
+            auto bit = 1u << (i & 31);
+            // the grid is not cleared, the first write overwrites the stale cell
+            if (bits & bit) {
+                cell->area += rw.area;
+                cell->cover += rw.cover;
+            } else {
+                bits |= bit;
+                *cell = {rw.area, rw.cover};
+            }
+            return true;
+        }
         auto cell = _findCell(rw);
         if (!cell) return false;
         cell->area += rw.area;
@@ -757,6 +829,26 @@ static bool _genRle(RleWorker& rw)
     return true;
 }
 
+// the pixel steps along the control polygon estimate the cells the outline crosses,
+// its vertical steps estimate how often it crosses the rows
+static uint32_t _estimateCells(const SwOutline* outline, uint64_t limit, uint64_t crossLimit, uint64_t& crossings)
+{
+    auto estimate = uint64_t(outline->out.count);
+    crossings = 0;
+    auto prev = outline->out[0];
+    auto count = uint32_t(std::min(uint64_t(outline->out.count), limit));
+    for (uint32_t i = 0; i < count; ++i) {
+        auto& pt = outline->out[i];
+        auto dy = abs((pt.y >> 6) - (prev.y >> 6));
+        estimate += abs((pt.x >> 6) - (prev.x >> 6)) + dy;
+        crossings += dy;
+        if (estimate >= limit && crossings >= crossLimit) break;
+        prev = pt;
+    }
+    // a long outline is judged by its first points to keep the walk short
+    if (count < outline->out.count) crossings = crossings * outline->out.count / count;
+    return uint32_t(std::min(estimate, limit));
+}
 
 /************************************************************************/
 /* External Class Implementation                                        */
@@ -768,7 +860,22 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
   
     RleWorker rw;
     auto cellPool = mpool->cell(tid);
-    auto reqSize = uint32_t(std::max(bbox.w(), bbox.h()) * 0.75f) * sizeof(SwCell);  //experimental decision
+    auto cells = uint32_t(std::max(bbox.w(), bbox.h()) * 0.75f);  // experimental decision
+    // a complex outline may need far more cells, size one band for them (up to INT16_MAX) to avoid
+    // re-walking it per small band. The default pool already holds every cell of a small box,
+    // a cell per pixel plus x = -1 on each row.
+    auto grid = (uint64_t(bbox.w()) + 1) * bbox.h();
+    auto words = (bbox.w() + 32) / 32;  // the grid row mask, a bit per cell
+    auto dense = false;
+    if (outline->out.count >= 64 && grid > SwCellPool::DEFAULT_POOL_SIZE / sizeof(SwCell)) {
+        // crossing every row 20 times or more on average makes the sorted rows slow to update,
+        // index the cells in a grid instead (512K cells at most, about 4MB)
+        auto crossLimit = (grid <= 512 * 1024) ? uint64_t(bbox.h()) * 20 : 0;
+        uint64_t crossings;
+        cells = std::max(cells, _estimateCells(outline, std::min(grid, uint64_t(INT16_MAX)), crossLimit, crossings));
+        dense = crossLimit > 0 && crossings >= crossLimit;
+    }
+    auto reqSize = dense ? grid * sizeof(DenseCell) + uint64_t(words) * bbox.h() * sizeof(uint32_t) : cells * sizeof(SwCell);
 
     // grow by 1.25x and align to multiple of sizeof(SwCell)
     if (reqSize > cellPool->size) {
@@ -784,6 +891,7 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
     rw.cells = nullptr;
     rw.maxCells = 0;
     rw.cellsCnt = 0;
+    rw.dense = nullptr;
     rw.area = 0;
     rw.cover = 0;
     rw.invalid = true;
@@ -799,6 +907,20 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
     if (!rle) rw.rle = new SwRle;
     else rw.rle = rle;
     rw.rle->spans.reserve(256);
+
+    // one walk over the whole box, each cell is updated in place
+    if (dense) {
+        rw.dense = reinterpret_cast<DenseCell*>(rw.buffer);
+        rw.filled = reinterpret_cast<uint32_t*>(rw.dense + grid);
+        rw.stride = rw.cellXCnt + 1;
+        rw.words = words;
+        memset(rw.filled, 0, words * bbox.h() * sizeof(uint32_t));
+        if (_genRle(rw)) {
+            _sweepDense(rw);
+            return rw.rle;
+        }
+        rw.dense = nullptr;
+    }
 
     //Generate RLE
     constexpr auto BAND_SIZE = 40;
