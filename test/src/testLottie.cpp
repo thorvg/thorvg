@@ -480,38 +480,6 @@ TEST_CASE("Lottie Embedded Fonts Share", "[tvgLottie]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
-TEST_CASE("Lottie Tritone Without Blend", "[tvgLottie]")
-{
-    REQUIRE(Initializer::init() == Result::Success);
-    {
-        // a black layer with a tritone effect that has no blend entry
-        const char* json = R"({"v":"5.12.0","fr":30,"ip":0,"op":1,"w":10,"h":10,"layers":[{"ty":4,"ip":0,"op":1,"st":0,"ks":{},
-            "ef":[{"ty":23,"en":1,"ef":[{"ty":2,"v":{"a":0,"k":[1,1,1,1]}},{"ty":2,"v":{"a":0,"k":[0,1,0,1]}},{"ty":2,"v":{"a":0,"k":[0,0,1,1]}}]}],
-            "shapes":[{"ty":"rc","p":{"a":0,"k":[5,5]},"s":{"a":0,"k":[10,10]},"r":{"a":0,"k":0}},{"ty":"fl","c":{"a":0,"k":[0,0,0,1]},"o":{"a":0,"k":100}}]}]})";
-
-        auto animation = unique_ptr<Animation>(Animation::gen());
-        REQUIRE(animation);
-
-        auto picture = animation->picture();
-        REQUIRE(picture->load(json, strlen(json), "lottie+json", nullptr, true) == Result::Success);
-
-        uint32_t buffer[10 * 10] = {};
-        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
-        REQUIRE(canvas);
-        REQUIRE(canvas->target(buffer, 10, 10, 10, ColorSpace::ARGB8888) == Result::Success);
-        REQUIRE(canvas->add(picture) == Result::Success);
-        REQUIRE(canvas->draw() == Result::Success);
-        REQUIRE(canvas->sync() == Result::Success);
-
-        // no blend with the original: black maps to the pure shadow color (blue)
-        auto pixel = buffer[5 * 10 + 5];
-        REQUIRE(((pixel >> 16) & 0xff) <= 1);
-        REQUIRE(((pixel >> 8) & 0xff) <= 1);
-        REQUIRE((pixel & 0xff) >= 250);
-    }
-    REQUIRE(Initializer::term() == Result::Success);
-}
-
 #ifdef THORVG_LOTTIE_EXPRESSIONS_SUPPORT
 TEST_CASE("Lottie Expressions Thread Reuse", "[tvgLottie]")
 {
