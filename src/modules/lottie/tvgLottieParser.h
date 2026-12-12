@@ -53,9 +53,10 @@ public:
 private:
     RGB32 getColor(const char *str);
     FillRule getFillRule();
-    MaskMethod getMaskMethod(bool inversed);
+    MaskMethod getMaskMethod();
     LottieInterpolator* getInterpolator(const Point& out, const Point& in);
     LottieEffect* getEffect(int type);
+    LottieMergePath::Mode getMergeMode();
 
     void getExpression(char* code, LottieComposition* comp, LottieLayer* layer, LottieObject* object, LottieProperty* property);
     void getInterpolatorPoint(Point& pt);
@@ -102,6 +103,7 @@ private:
     LottieTrimpath* parseTrimpath();
     LottieRepeater* parseRepeater();
     LottieOffsetPath* parseOffsetPath();
+    LottieMergePath* parseMergePath();
     LottiePuckerBloat* parsePuckerBloat();
     LottieZigZag* parseZigZag();
     LottieFont* parseFont();
