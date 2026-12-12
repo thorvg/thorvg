@@ -27,6 +27,7 @@
 #include "tvgCommon.h"
 #include "tvgMath.h"
 #include "tvgColor.h"
+#include "tvgStroke.h"
 #include "tvgRender.h"
 
 #ifdef THORVG_OPENMP_SUPPORT
@@ -215,36 +216,11 @@ struct SwFill
     bool translucent;
 };
 
-struct SwStrokeBorder
-{
-    Array<Point> pts;
-    uint8_t* tags = nullptr;
-    int32_t start = 0;        //index of current sub-path start point
-    bool movable = false;      //true: for ends of lineto borders
+using SwStrokeBorder = StrokeBorder;
 
-    ~SwStrokeBorder()
-    {
-        tvg::free(tags);
-    }
-};
-
-struct SwStroke
+struct SwStroke : StrokeOutline
 {
-    float angleIn, angleOut;
-    Point center;
-    float length;
-    float subPathAngle;
-    Point subPathStart;
-    float subPathLength;
-    float width;
-    float miterlimit;
     SwFill* fill;
-    SwStrokeBorder* borders[2];
-    StrokeCap cap;
-    StrokeJoin join;
-    bool firstPt;
-    bool closedSubPath;
-    bool handleWideStrokes;
 };
 
 struct SwDashStroke
@@ -503,7 +479,6 @@ void shapeDelStroke(SwShape& shape);
 bool shapeStrokeBBox(SwShape& shape, const RenderShape* rshape, Point* pt4, const Matrix& m, SwMpool* mpool);
 
 void strokeReset(SwStroke* stroke, const RenderShape* shape, const Matrix& transform, SwMpool* mpool, unsigned tid);
-bool strokeParseOutline(SwStroke* stroke, const SwOutline& outline);
 SwOutline* strokeExportOutline(SwStroke* stroke, SwMpool* mpool, unsigned tid);
 void strokeFree(SwStroke* stroke);
 
