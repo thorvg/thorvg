@@ -295,6 +295,92 @@ float LottieTextRange::factor(float frameNo, float totalLen, float idx)
 }
 
 /************************************************************************/
+/* LottieText                                                           */
+/************************************************************************/
+
+tvg::Text* LottieText::paint(const TextDocument& doc, const AssetResolver* resolver)
+{
+    // text load
+    // TODO: cache the text instance, don't need to reload every frame.
+    auto paint = tvg::Text::gen();
+    if (font && !font->path && font->b64src) resolver = nullptr;
+    auto resolve = [&]() {
+        if (font && font->path) return resolver->func(paint, font->b64src, resolver->data);
+        auto len = strlen(doc.name) + 6;
+        auto src = tvg::malloc<char>(len);
+        snprintf(src, len, "name:%s", doc.name);
+        auto resolved = resolver->func(paint, src, resolver->data);
+        tvg::free(src);
+        return resolved;
+    };
+
+    auto resolved = resolver && !resolver->fallback && resolve();
+    if (!resolved) {
+        if (font) font->prepare();
+        resolved = (paint->font(doc.name) == Result::Success);
+    }
+    if (!resolved && resolver && resolver->fallback) resolved = resolve();
+
+    // fallback to any available font
+    if (!resolved && paint->font(nullptr) != Result::Success) {
+        Paint::rel(paint);
+        return nullptr;
+    }
+
+    // text build
+    auto len = strlen(doc.text);
+    auto buf = tvg::malloc<char>(len + 1);
+
+    // preprocess text: convert '\r' and '\3' to '\n' only when they appear within the string
+    // this is for the modern-system compatibility
+    auto p = buf;
+    auto feed = false;
+    for (size_t i = 0; i < len; ++i) {
+        // replace the carriage return and end of text with line feed.
+        if (doc.text[i] == '\r' || doc.text[i] == '\3') {
+            if (i == len - 1) break;  // ignore trailing occurrences
+            if (!feed) *p = '\n';
+            else continue;
+        } else *p = doc.text[i];
+        feed = (*p == '\n') ? true : false;
+        ++p;
+    }
+    *p = '\0';
+
+    auto color = doc.color;
+    paint->fill(color.r, color.g, color.b);
+    paint->size(doc.size * 75.0f);  // 1 pt = 1/72; 1 in = 96 px; -> 72/96 = 0.75
+    if (font && font->style && strstr(font->style, "Italic")) paint->italic();
+    paint->text(buf);
+    paint->layout(doc.bbox.size.x, doc.bbox.size.y);
+    if (doc.bbox.size.x > 0.0f) paint->wrap(TextWrap::Smart);
+
+    // align the text to the base line, or top within the box
+    TextMetrics metrics;
+    paint->metrics(metrics);
+    auto ascent = (doc.bbox.size.y > 0.0f) ? ((font && font->ascent > 0.0f) ? metrics.ascent - font->ascent * doc.size : 0.0f) : metrics.ascent;
+    auto vpos = (doc.bbox.size.y > 0.0f && !doc.bbox.positioned) ? -metrics.ascent : doc.bbox.pos.y - ascent;
+    paint->translate(doc.bbox.pos.x, vpos);
+    paint->align(doc.justify, 0.0f);
+
+    // apply spacing
+    auto hspacing = 1.0f + doc.tracking * doc.size / metrics.ascent;
+    auto vspacing = (doc.height > 0.0f && paint->lines() > 1) ? (doc.height / metrics.advance) : 1.0f;
+    paint->spacing(hspacing, vspacing);
+
+    // outline
+    auto strkColor = doc.stroke.color;
+    if (doc.stroke.width > 0.0f) {
+        paint->outline(doc.stroke.width, strkColor.r, strkColor.g, strkColor.b);
+        to<TextImpl>(paint)->shape->order(doc.stroke.below);
+    }
+
+    tvg::free(buf);
+
+    return paint;
+}
+
+/************************************************************************/
 /* LottieImage                                                          */
 /************************************************************************/
 
