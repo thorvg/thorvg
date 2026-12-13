@@ -346,19 +346,20 @@ struct SceneImpl : Scene
             return Result::InsufficientCondition;
         }
 
+        // Find the position first, so a failed insert leaves the target untouched
+        auto itr = paints.end();
+        if (at) {
+            // OPTIMIZE: Remove searching?
+            itr = find_if(paints.begin(), paints.end(), [&at](const Paint* paint) { return at == paint; });
+            if (itr == paints.end()) return Result::InvalidArguments;
+        }
+
         target->ref();
 
         //Relocated the paint to the current scene space
         timpl->mark(RenderUpdateFlag::Transform);
 
-        if (!at) {
-            paints.push_back(target);
-        } else {
-            //OPTIMIZE: Remove searching?
-            auto itr = find_if(paints.begin(), paints.end(),[&at](const Paint* paint){ return at == paint; });
-            if (itr == paints.end()) return Result::InvalidArguments;
-            paints.insert(itr, target);
-        }
+        paints.insert(itr, target);
         timpl->attachTo(this);
         return Result::Success;
     }
