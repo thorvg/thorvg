@@ -24,6 +24,7 @@
 #include "tvgMath.h"
 #include "tvgColor.h"
 #include "tvgLoader.h"
+#include "tvgPaint.h"
 #include "tvgXmlParser.h"
 #include "tvgSvgLoader.h"
 #include "tvgSvgBuilder.h"
@@ -4283,8 +4284,9 @@ Paint* SvgLoader::paint()
 {
     this->done();
     if (root) {
-        //Primary usage: sharing the svg
-        if (root->refCnt() == 1) return root;
+        // Primary usage: sharing the svg. Hand out the root itself only while no
+        // renderer has prepared it: a prepared root keeps that renderer's data.
+        if (root->refCnt() == 1 && !PAINT(root)->renderer) return root;
         return root->duplicate();
     }
     return nullptr;
