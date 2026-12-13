@@ -82,3 +82,4 @@
 - TipicoDev @TipicoDev
 - Asish Kumar @officialasishkumar
 - Robert Senatorov @rsenatorov
+- Jose Narvaez @goyox86
