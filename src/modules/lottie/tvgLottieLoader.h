@@ -105,7 +105,7 @@ private:
     char* dirName = nullptr;  // base resource directory
     bool build = true;        // require building the lottie scene
 
-    bool ready();
+    bool ready(bool wait = true);
     Result header();
     void clear();
     float startFrame();
