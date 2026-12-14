@@ -310,6 +310,7 @@ struct Paint::Impl
     bool bounds(Point* pt4, const Matrix* pm, bool obb);
     AccessorIterator* iterator();
     RenderData update(RenderMethod* renderer, const Matrix& pm, Array<RenderData>& clips, uint8_t opacity, RenderUpdateFlag pFlag, bool clipper = false);
+    void unbind();
     bool render(RenderMethod* renderer, CompositionFlag flag = CompositionFlag::Invalid);
     Paint* duplicate(Paint* ret = nullptr);
 };

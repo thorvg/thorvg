@@ -206,7 +206,12 @@ RenderData Paint::Impl::update(RenderMethod* renderer, const Matrix& pm, Array<R
     cmpFlag = CompositionFlag::Invalid;  //must clear after the rendering
 
     if (this->renderer != renderer) {
-        if (this->renderer) TVGERR("RENDERER", "paint's renderer has been changed!");
+        // The paint has moved to another canvas: release what the previous renderer prepared,
+        // and prepare everything again, including its mask, clipper and children.
+        if (this->renderer) {
+            unbind();
+            flag = RenderUpdateFlag::All;
+        }
         renderer->ref();
         this->renderer = renderer;
     }
@@ -269,6 +274,20 @@ RenderData Paint::Impl::update(RenderMethod* renderer, const Matrix& pm, Array<R
     return rd;
 }
 
+void Paint::Impl::unbind()
+{
+    // scene effects hold data prepared by the renderer as well
+    if (paint->type() == Type::Scene) {
+        if (auto effects = to<SceneImpl>(paint)->effects) {
+            for (auto& p : *effects)
+                renderer->dispose(p);
+        }
+    }
+    if (rd) renderer->dispose(rd);
+    rd = nullptr;
+    if (renderer->unref() == 0) delete (renderer);
+    renderer = nullptr;
+}
 
 bool Paint::Impl::bounds(Point* pt4, const Matrix* pm, bool obb)
 {
