@@ -273,6 +273,8 @@ struct SwShape
 
 struct SwImage
 {
+    enum struct Method : uint8_t {Direct = 0, Scaled, Texmap};
+
     SwOutline*   outline = nullptr;
     SwRle*   rle = nullptr;
     union {
@@ -287,8 +289,7 @@ struct SwImage
 
     uint8_t      channelSize;
     FilterMethod filter;
-    bool direct = false;  // draw image directly (with offset)
-    bool scaled = false;  // draw uniform scaled image
+    Method method = Method::Direct;
     bool alphaIgnored = false;  // If true, the alpha channel can be ignored.
 };
 
