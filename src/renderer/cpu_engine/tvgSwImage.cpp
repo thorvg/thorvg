@@ -54,24 +54,25 @@ static SwOutline* _genOutline(SwImage& image, SwMpool* mpool, unsigned tid)
 
 bool imagePrepare(SwImage& image, const Matrix& transform, const RenderRegion& clipBox, RenderRegion& renderBox, SwMpool* mpool, unsigned tid)
 {
-    // only shifted
-    image.direct = tvg::equal(transform.e11, 1.0f) && tvg::equal(transform.e22, 1.0f) && tvg::zero(transform.e12) && tvg::zero(transform.e21);
-
-    // fast track: Non-transformed image but just shifted.
-    if (image.direct) {
-        image.ox = -static_cast<int32_t>(nearbyint(transform.e13));
-        image.oy = -static_cast<int32_t>(nearbyint(transform.e23));
-    // figure out the scale factor by transform matrix
+    if (tvg::zero(transform.e12) && tvg::zero(transform.e21)) {  // axis-aligned
+        if (tvg::equal(transform.e11, 1.0f) && tvg::equal(transform.e22, 1.0f)) {
+            image.method = SwImage::Method::Direct;
+            image.ox = -static_cast<int32_t>(nearbyint(transform.e13));
+            image.oy = -static_cast<int32_t>(nearbyint(transform.e23));
+        } else {
+            image.method = SwImage::Method::Scaled;
+            image.scale = scaling(transform);
+        }
     } else {
-        image.scale = scaling(transform);
-        image.scaled = (tvg::zero(transform.e12) && tvg::zero(transform.e21)) ? true : false;
+        image.method = SwImage::Method::Texmap;
     }
+
     image.outline = _genOutline(image, mpool, tid);
     if (!image.outline) return false;
 
     BBox bbox;
     utilExport(image.outline, transform, bbox);
-    return utilBBox(bbox, clipBox, renderBox, image.direct);
+    return utilBBox(bbox, clipBox, renderBox, image.method == SwImage::Method::Direct);
 }
 
 bool imageGenRle(SwImage& image, const RenderRegion& renderBox, SwMpool* mpool, unsigned tid, bool antiAlias)

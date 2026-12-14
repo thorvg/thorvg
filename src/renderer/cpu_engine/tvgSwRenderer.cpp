@@ -421,28 +421,20 @@ bool SwRenderer::renderImage(RenderData data)
     if (task->valid) {
         auto raster = [&](SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity) {
             if (bbox.invalid() || bbox.x() >= surface->w || bbox.y() >= surface->h) return true;
+            if (image.rle && image.rle->invalid()) return true;
 
-            //RLE Image
-            if (image.rle) {
-                if (image.rle->invalid()) return true;
-                if (image.direct) return rasterDirectRleImage(surface, image, bbox, opacity);
-                else if (image.scaled) return rasterScaledRleImage(surface, image, transform, bbox, opacity);
-                else {
-                    //create a intermediate buffer for rle clipping
-                    auto cmp = request(sizeof(pixel_t), false);
-                    cmp->compositor->method = MaskMethod::None;
-                    cmp->compositor->valid = true;
-                    cmp->compositor->image.rle = image.rle;
-                    rasterClear(cmp, bbox.x(), bbox.y(), bbox.w(), bbox.h());
-                    rasterTexmapPolygon(cmp, image, transform, bbox, 255);
-                    return rasterDirectRleImage(surface, cmp->compositor->image, bbox, opacity);
-                }
-            //Whole Image
-            } else {
-                if (image.direct) return rasterDirectImage(surface, image, bbox, opacity);
-                else if (image.scaled) return rasterScaledImage(surface, image, transform, bbox, opacity);
-                else return rasterTexmapPolygon(surface, image, transform, bbox, opacity);
-            }
+            if (image.method == SwImage::Method::Direct) return (image.rle ? rasterDirectRleImage : rasterDirectImage)(surface, image, bbox, opacity);
+            if (image.method == SwImage::Method::Scaled) return (image.rle ? rasterScaledRleImage : rasterScaledImage)(surface, image, transform, bbox, opacity);
+            if (!image.rle) return rasterTexmapPolygon(surface, image, transform, bbox, opacity);
+
+            // create an intermediate buffer for RLE clipping.
+            auto cmp = request(sizeof(pixel_t), false);
+            cmp->compositor->method = MaskMethod::None;
+            cmp->compositor->valid = true;
+            cmp->compositor->image.rle = image.rle;
+            rasterClear(cmp, bbox.x(), bbox.y(), bbox.w(), bbox.h());
+            rasterTexmapPolygon(cmp, image, transform, bbox, 255);
+            return rasterDirectRleImage(surface, cmp->compositor->image, bbox, opacity);
         };
 
         //full scene or partial rendering
@@ -648,7 +640,7 @@ SwSurface* SwRenderer::request(int channelSize, bool square)
         cmp->w = cmp->compositor->image.w = w;
         cmp->h = cmp->compositor->image.h = h;
         cmp->stride = cmp->compositor->image.stride = w;
-        cmp->compositor->image.direct = true;
+        cmp->compositor->image.method = SwImage::Method::Direct;
         cmp->compositor->valid = true;
         cmp->channelSize = cmp->compositor->image.channelSize = channelSize;
 
