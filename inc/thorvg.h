@@ -2276,6 +2276,18 @@ struct TVG_API Text : Paint
     Result outline(float width, uint8_t r, uint8_t g, uint8_t b) noexcept;
 
     /**
+     * @brief Sets the rendering order of the outline and the fill.
+     *
+     * @param[in] strokeFirst If @c true the outline is rendered before the fill, so the fill covers its inner half; otherwise the outline is rendered over the fill (the initial option).
+     *
+     * @see Text::outline()
+     * @see Shape::order()
+     *
+     * @since 1.2
+     */
+    Result order(bool strokeFirst) noexcept;
+
+    /**
      * @brief Sets the text color.
      *
      * @param[in] r The red color channel value in the range [0 ~ 255]. The initial value is 0.

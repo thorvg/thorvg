@@ -95,6 +95,12 @@ Result Text::outline(float width, uint8_t r, uint8_t g, uint8_t b) noexcept
     return Result::Success;
 }
 
+Result Text::order(bool strokeFirst) noexcept
+{
+    to<TextImpl>(this)->shape->order(strokeFirst);
+    PAINT(this)->mark(RenderUpdateFlag::Stroke);
+    return Result::Success;
+}
 
 Result Text::fill(Fill* f) noexcept
 {

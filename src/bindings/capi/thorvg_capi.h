@@ -2783,6 +2783,22 @@ TVG_API Tvg_Result tvg_text_set_italic(Tvg_Paint text, float shear);
 TVG_API Tvg_Result tvg_text_set_outline(Tvg_Paint text, float width, uint8_t r, uint8_t g, uint8_t b);
 
 /**
+ * @brief Sets the rendering order of the text outline and the fill.
+ *
+ * @param[in] text The text object.
+ * @param[in] strokeFirst If @c true the outline is rendered before the fill, so the fill covers its inner half; otherwise the outline is rendered over the fill (the initial option).
+ *
+ * @return Tvg_Result enumeration.
+ * @retval TVG_RESULT_INVALID_ARGUMENT A @c nullptr passed as the @p text argument.
+ *
+ * @see tvg_text_set_outline()
+ * @see tvg_shape_set_paint_order()
+ *
+ * @since 1.2
+ */
+TVG_API Tvg_Result tvg_text_set_paint_order(Tvg_Paint text, bool strokeFirst);
+
+/**
  * @brief Sets the text solid color.
  *
  * @param[in] paint The text object.
