@@ -511,6 +511,24 @@ static bool _moveTo(RleWorker& rw, const SwPoint& to)
     return true;
 }
 
+// the band sides that all the points are outside of
+enum ClipSide : uint8_t
+{
+    Below = 1,
+    Above = 2,
+    Right = 4,
+    Left = 8
+};
+
+static ClipSide _clipSide(const RleWorker& rw, const SwPoint* pts, int cnt)
+{
+    int side = Below | Above | Right | Left;
+    for (auto end = pts + cnt; pts < end; ++pts) {
+        auto e = TRUNC(*pts);
+        side &= (e.y >= rw.cellMax.y) * Below | (e.y < rw.cellMin.y) * Above | (e.x >= rw.cellMax.x) * Right | (e.x < rw.cellMin.x) * Left;
+    }
+    return static_cast<ClipSide>(side);
+}
 
 static bool _lineTo(RleWorker& rw, const SwPoint& to)
 {
@@ -533,8 +551,10 @@ static bool _lineTo(RleWorker& rw, const SwPoint& to)
 
         // avoid possible arithmetic overflow below by splitting
         if (HYPOT(diff) > SHRT_MAX) {
-            _splitLine(line);
-            ++line;
+            auto side = _clipSide(rw, line, 2);
+            if (side & (Below | Above | Right)) line[1] = line[0];  // nothing is drawn, skip it
+            else if (side && diff.x != 0) line[1].x = line[0].x;    // only the cover counts on the left, make it vertical
+            else _splitLine(line++);
             continue;
         }
 
@@ -674,7 +694,10 @@ static bool _cubicTo(RleWorker& rw, const SwPoint& ctrl1, const SwPoint& ctrl2, 
             auto L = HYPOT(diff);
 
             //avoid possible arithmetic overflow below by splitting
-            if (L > SHRT_MAX) goto split;
+            if (L > SHRT_MAX) {
+                if (_clipSide(rw, arc, 4)) goto draw;  // outside the band, draw the chord
+                goto split;
+            }
 
             //max deviation may be as much as (s/L) * 3/4 (if Hain's v = 1)
             auto sLimit = L * (ONE_PIXEL / 6);
