@@ -324,6 +324,17 @@ struct SwImageScaler
 
     SwImageScaler(const SwImage& image) : image(image) {}
 
+    bool coord(int32_t pos, float scale, float offset, uint32_t size, float& coord) const
+    {
+        if (image.filter == FilterMethod::Bilinear) {
+            coord = pos * scale + offset - 0.49f;
+            return coord > -0.5f && uint32_t(coord + 0.5f) < size;
+        } else {
+            coord = (pos + 0.5f) * scale + offset;
+            return coord >= 0.0f && coord < size;
+        }
+    }
+
     void prepare(const Matrix& transform, const RenderRegion& bbox);
     bool row(int32_t x, int32_t y, Row& row) const;
     uint32_t sample(Row& row) const;

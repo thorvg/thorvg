@@ -66,8 +66,8 @@ void SwImageScaler::prepare(const Matrix& transform, const RenderRegion& bbox)
 
     // axis-aligned scaling maps every scanline to the same source columns
     for (auto x = bbox.xMin; x < bbox.xMax; ++x) {
-        auto sx = x * itransform.e11 + itransform.e13 - 0.49f;
-        if (sx <= -0.5f || uint32_t(sx + 0.5f) >= image.w) {
+        float sx;
+        if (!coord(x, itransform.e11, itransform.e13, image.w, sx)) {
             if (!columns.empty()) break;
             ++xMin;
             continue;
@@ -87,8 +87,8 @@ void SwImageScaler::prepare(const Matrix& transform, const RenderRegion& bbox)
 
 bool SwImageScaler::row(int32_t x, int32_t y, Row& row) const
 {
-    auto sy = y * scaleY + offsetY - 0.49f;
-    if (sy <= -0.5f || uint32_t(sy + 0.5f) >= image.h) return false;
+    float sy;
+    if (!coord(y, scaleY, offsetY, image.h, sy)) return false;
 
     row.column = columns.data + (x - xMin);
     if (radius) {
