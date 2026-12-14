@@ -161,47 +161,17 @@ static inline void _rasterPixel8(uint8_t *dst, uint8_t val, uint32_t offset, int
 /* Image Sampling                                                       */
 /************************************************************************/
 
-static inline uint32_t _sampleSize(float scale)
+inline uint32_t SwImageScaler::sample(Row& row) const
 {
-    auto sampleSize = static_cast<uint32_t>(0.5f / scale);
-    if (sampleSize == 0) sampleSize = 1;
-    return sampleSize;
-}
+    const auto& column = *row.column++;
+    auto x = column.x;
+    if (image.filter == FilterMethod::Nearest) return row.src[x];
+    if (radius) return rasterDownScaler(row.src + x, image.stride, column.width, row.height, radius / 2 + 1);
 
-//Nearest Interpolation
-static uint32_t _interpNoScaler(const uint32_t *img, uint32_t stride, TVG_UNUSED uint32_t w, TVG_UNUSED uint32_t h, float sx, float sy, TVG_UNUSED int32_t miny, TVG_UNUSED int32_t maxy, TVG_UNUSED int32_t n)
-{
-    return img[uint32_t(sx) + uint32_t(sy) * stride];
-}
-
-//Bilinear Interpolation
-//OPTIMIZE_ME: Skip the function pointer access
-static uint32_t _interpUpScaler(const uint32_t *img, uint32_t stride, uint32_t w, uint32_t h, float sx, float sy, TVG_UNUSED int32_t miny, TVG_UNUSED int32_t maxy, TVG_UNUSED int32_t n)
-{
-    auto rx = (size_t)(sx);
-    auto ry = (size_t)(sy);
-    auto rx2 = rx + 1;
-    if (rx2 >= w) rx2 = w - 1;
-    auto ry2 = ry + 1;
-    if (ry2 >= h) ry2 = h - 1;
-
-    auto dx = (sx > 0.0f) ? static_cast<uint8_t>((sx - rx) * 255.0f) : 0;
-    auto dy = (sy > 0.0f) ? static_cast<uint8_t>((sy - ry) * 255.0f) : 0;
-
-    auto c1 = img[rx + ry * stride];
-    auto c2 = img[rx2 + ry * stride];
-    auto c3 = img[rx + ry2 * stride];
-    auto c4 = img[rx2 + ry2 * stride];
-
-    return INTERPOLATE(INTERPOLATE(c4, c3, dx), INTERPOLATE(c2, c1, dx), dy);
-}
-
-using ImageScaleFilter = uint32_t (*)(const uint32_t* img, uint32_t stride, uint32_t w, uint32_t h, float sx, float sy, int32_t miny, int32_t maxy, int32_t n);
-
-static ImageScaleFilter _scaleMethod(const SwImage& image)
-{
-    if (image.filter == FilterMethod::Bilinear) return image.scale < 0.5f ? rasterDownScaler : _interpUpScaler;
-    return _interpNoScaler;
+    auto next = std::min(x + 1, image.w - 1);
+    auto top = INTERPOLATE(row.src[next], row.src[x], column.weight);
+    auto bottom = INTERPOLATE(row.next[next], row.next[x], column.weight);
+    return INTERPOLATE(bottom, top, row.weight);
 }
 
 /************************************************************************/
@@ -521,28 +491,13 @@ static bool _rasterRle(SwSurface* surface, SwRle* rle, const RenderRegion& bbox,
 /* Scaled Image                                                         */
 /************************************************************************/
 
-#define SCALED_IMAGE_RANGE_Y(y) \
-    auto sy = (y) * itransform->e22 + itransform->e23 - 0.49f; \
-    if (sy <= -0.5f || (uint32_t)(sy + 0.5f) >= image.h) continue; \
-    if (scaleMethod == rasterDownScaler) { \
-        auto my = (int32_t)nearbyint(sy); \
-        miny = my - (int32_t)sampleSize; \
-        if (miny < 0) miny = 0; \
-        maxy = my + (int32_t)sampleSize; \
-        if (maxy >= (int32_t)image.h) maxy = (int32_t)image.h; \
-    }
-
-#define SCALED_IMAGE_RANGE_X \
-    auto sx = (x) * itransform->e11 + itransform->e13 - 0.49f; \
-    if (sx <= -0.5f || (uint32_t)(sx + 0.5f) >= image.w) continue; \
-
-static bool _rasterScaledMaskedImage(SwSurface* surface, const SwImage& image, const Matrix* itransform, const RenderRegion& bbox, uint8_t opacity)
+static bool _rasterScaledMaskedImage(SwSurface* surface, const SwImage& image, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
     TVGERR("SW_ENGINE", "Not Supported Scaled Masked Image!");
     return false;
 }
 
-static bool _rasterScaledMattedImage(SwSurface* surface, const SwImage& image, const Matrix* itransform, const RenderRegion& bbox, uint8_t opacity)
+static bool _rasterScaledMattedImage(SwSurface* surface, const SwImage& image, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
     if (surface->channelSize == sizeof(uint8_t)) {
         TVGERR("SW_ENGINE", "Not supported grayscale scaled matted image!");
@@ -551,18 +506,15 @@ static bool _rasterScaledMattedImage(SwSurface* surface, const SwImage& image, c
 
     auto csize = surface->compositor->image.channelSize;
     auto alpha = surface->alpha(surface->compositor->method);
-    auto scaleMethod = _scaleMethod(image);
-    auto sampleSize = _sampleSize(image.scale);
 
     #pragma omp parallel for
     for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
-        int32_t miny = 0, maxy = 0;
-        SCALED_IMAGE_RANGE_Y(y)
+        SwImageScaler::Row row;
+        if (!scaler.row(bbox.xMin, y, row)) continue;
         auto dst = surface->buf32 + y * surface->stride + bbox.xMin;
         auto cmp = surface->compositor->image.buf8 + (y * surface->compositor->image.stride + bbox.xMin) * csize;
         for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst, cmp += csize) {
-            SCALED_IMAGE_RANGE_X
-            auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+            auto src = scaler.sample(row);
             auto tmp = ALPHA_BLEND(src, opacity == 255 ? alpha(cmp) : MULTIPLY(opacity, alpha(cmp)));
             *dst = tmp + ALPHA_BLEND(*dst, IA(tmp));
         }
@@ -570,66 +522,55 @@ static bool _rasterScaledMattedImage(SwSurface* surface, const SwImage& image, c
     return true;
 }
 
-static bool _rasterScaledBlendingImage(SwSurface* surface, const SwImage& image, const Matrix* itransform, const RenderRegion& bbox, uint8_t opacity)
+static bool _rasterScaledBlendingImage(SwSurface* surface, const SwImage& image, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
     if (surface->channelSize == sizeof(uint8_t)) {
         TVGERR("SW_ENGINE", "Not supported grayscale scaled blending image!");
         return false;
     }
 
-    auto scaleMethod = _scaleMethod(image);
-    auto sampleSize = _sampleSize(image.scale);
-
     #pragma omp parallel for
     for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
-        int32_t miny = 0, maxy = 0;
-        SCALED_IMAGE_RANGE_Y(y)
+        SwImageScaler::Row row;
+        if (!scaler.row(bbox.xMin, y, row)) continue;
         auto dst = surface->buf32 + y * surface->stride + bbox.xMin;
         for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
-            SCALED_IMAGE_RANGE_X
-            auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+            auto src = scaler.sample(row);
             *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src), *dst), *dst, MULTIPLY(opacity, A(src)));
         }
     }
     return true;
 }
 
-static bool _rasterScaledImage(SwSurface* surface, const SwImage& image, const Matrix* itransform, const RenderRegion& bbox, uint8_t opacity)
+static bool _rasterScaledImage(SwSurface* surface, const SwImage& image, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
-    auto scaleMethod = _scaleMethod(image);
-    auto sampleSize = _sampleSize(image.scale);
-
     // 32bits channels
     if (surface->channelSize == sizeof(uint32_t)) {
         #pragma omp parallel for
         for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
-            int32_t miny = 0, maxy = 0;
-            SCALED_IMAGE_RANGE_Y(y)
+            SwImageScaler::Row row;
+            if (!scaler.row(bbox.xMin, y, row)) continue;
             auto dst = surface->buf32 + y * surface->stride + bbox.xMin;
             if (image.alphaIgnored) {
                 if (opacity == 255) {
                     for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
-                        SCALED_IMAGE_RANGE_X
-                        *dst = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+                        *dst = scaler.sample(row);
                     }
                 } else {
                     for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
-                        SCALED_IMAGE_RANGE_X
-                        auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+                        auto src = scaler.sample(row);
                         *dst = INTERPOLATE(src, *dst, opacity);
                     }
                 }
             } else {
                 if (opacity == 255) {
                     for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
-                        SCALED_IMAGE_RANGE_X
-                        auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+                        auto src = scaler.sample(row);
                         *dst = src + ALPHA_BLEND(*dst, IA(src));
                     }
                 } else {
                     for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
-                        SCALED_IMAGE_RANGE_X
-                        auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+                        auto src = scaler.sample(row);
                         src = ALPHA_BLEND(src, opacity);
                         *dst = src + ALPHA_BLEND(*dst, IA(src));
                     }
@@ -639,12 +580,11 @@ static bool _rasterScaledImage(SwSurface* surface, const SwImage& image, const M
     } else if (surface->channelSize == sizeof(uint8_t)) {
         #pragma omp parallel for
         for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
-            int32_t miny = 0, maxy = 0;
-            SCALED_IMAGE_RANGE_Y(y)
+            SwImageScaler::Row row;
+            if (!scaler.row(bbox.xMin, y, row)) continue;
             auto dst = surface->buf8 + y * surface->stride + bbox.xMin;
             for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
-                SCALED_IMAGE_RANGE_X
-                auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+                auto src = scaler.sample(row);
                 *dst = MULTIPLY(A(src), opacity);
             }
         }
@@ -652,13 +592,13 @@ static bool _rasterScaledImage(SwSurface* surface, const SwImage& image, const M
     return true;
 }
 
-static bool _rasterScaledMaskedRleImage(SwSurface* surface, const SwImage& image, const Matrix* itransform, const RenderRegion& bbox, uint8_t opacity)
+static bool _rasterScaledMaskedRleImage(SwSurface* surface, const SwImage& image, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
     TVGERR("SW_ENGINE", "Not Supported Scaled Masked(%d) Rle Image", (int)surface->compositor->method);
     return false;
 }
 
-static bool _rasterScaledMattedRleImage(SwSurface* surface, const SwImage& image, const Matrix* itransform, const RenderRegion& bbox, uint8_t opacity)
+static bool _rasterScaledMattedRleImage(SwSurface* surface, const SwImage& image, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
     if (surface->channelSize == sizeof(uint8_t)) {
         TVGERR("SW_ENGINE", "Not supported grayscale scaled matted rle image!");
@@ -667,18 +607,16 @@ static bool _rasterScaledMattedRleImage(SwSurface* surface, const SwImage& image
 
     auto csize = surface->compositor->image.channelSize;
     auto alpha = surface->alpha(surface->compositor->method);
-    auto scaleMethod = _scaleMethod(image);
-    auto sampleSize = _sampleSize(image.scale);
-    int32_t miny = 0, maxy = 0;
 
     for (auto& span : image.rle->spans) {
-        SCALED_IMAGE_RANGE_Y(span.y)
-        auto dst = &surface->buf32[span.y * surface->stride + span.x];
-        auto cmp = &surface->compositor->image.buf8[(span.y * surface->compositor->image.stride + span.x) * csize];
+        int32_t start, len;
+        SwImageScaler::Row row;
+        if (!span.fetch(bbox, start, len) || !scaler.row(start, span.y, row)) continue;
+        auto dst = &surface->buf32[span.y * surface->stride + start];
+        auto cmp = &surface->compositor->image.buf8[(span.y * surface->compositor->image.stride + start) * csize];
         auto a = MULTIPLY(span.coverage, opacity);
-        for (uint32_t x = static_cast<uint32_t>(span.x); x < static_cast<uint32_t>(span.x) + span.len; ++x, ++dst, cmp += csize) {
-            SCALED_IMAGE_RANGE_X
-            auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+        for (auto x = start; x < start + len; ++x, ++dst, cmp += csize) {
+            auto src = scaler.sample(row);
             src = ALPHA_BLEND(src, (a == 255) ? alpha(cmp) : MULTIPLY(alpha(cmp), a));
             *dst = src + ALPHA_BLEND(*dst, IA(src));
         }
@@ -686,31 +624,27 @@ static bool _rasterScaledMattedRleImage(SwSurface* surface, const SwImage& image
     return true;
 }
 
-static bool _rasterScaledBlendingRleImage(SwSurface* surface, const SwImage& image, const Matrix* itransform, const RenderRegion& bbox, uint8_t opacity)
+static bool _rasterScaledBlendingRleImage(SwSurface* surface, const SwImage& image, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
     if (surface->channelSize == sizeof(uint8_t)) {
         TVGERR("SW_ENGINE", "Not supported grayscale scaled blending rle image!");
         return false;
     }
 
-    auto scaleMethod = _scaleMethod(image);
-    auto sampleSize = _sampleSize(image.scale);
-    int32_t miny = 0, maxy = 0;
-
     for (auto& span : image.rle->spans) {
-        SCALED_IMAGE_RANGE_Y(span.y)
-        auto dst = &surface->buf32[span.y * surface->stride + span.x];
+        int32_t start, len;
+        SwImageScaler::Row row;
+        if (!span.fetch(bbox, start, len) || !scaler.row(start, span.y, row)) continue;
+        auto dst = &surface->buf32[span.y * surface->stride + start];
         auto alpha = MULTIPLY(span.coverage, opacity);
         if (alpha == 255) {
-            for (uint32_t x = static_cast<uint32_t>(span.x); x < static_cast<uint32_t>(span.x) + span.len; ++x, ++dst) {
-                SCALED_IMAGE_RANGE_X
-                auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+            for (auto x = start; x < start + len; ++x, ++dst) {
+                auto src = scaler.sample(row);
                 *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src), *dst), *dst, A(src));
             }
         } else {
-            for (uint32_t x = static_cast<uint32_t>(span.x); x < static_cast<uint32_t>(span.x) + span.len; ++x, ++dst) {
-                SCALED_IMAGE_RANGE_X
-                auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+            for (auto x = start; x < start + len; ++x, ++dst) {
+                auto src = scaler.sample(row);
                 *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src), *dst), *dst, MULTIPLY(alpha, A(src)));
             }
         }
@@ -718,32 +652,30 @@ static bool _rasterScaledBlendingRleImage(SwSurface* surface, const SwImage& ima
     return true;
 }
 
-static bool _rasterScaledRleImage(SwSurface* surface, const SwImage& image, const Matrix* itransform, const RenderRegion& bbox, uint8_t opacity)
+static bool _rasterScaledRleImage(SwSurface* surface, const SwImage& image, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
-    auto scaleMethod = _scaleMethod(image);
-    auto sampleSize = _sampleSize(image.scale);
-    int32_t miny = 0, maxy = 0;
-
     if (surface->channelSize == sizeof(uint32_t)) {
         for (auto& span : image.rle->spans) {
-            SCALED_IMAGE_RANGE_Y(span.y)
-            auto dst = &surface->buf32[span.y * surface->stride + span.x];
+            int32_t start, len;
+            SwImageScaler::Row row;
+            if (!span.fetch(bbox, start, len) || !scaler.row(start, span.y, row)) continue;
+            auto dst = &surface->buf32[span.y * surface->stride + start];
             auto alpha = MULTIPLY(span.coverage, opacity);
-            for (uint32_t x = static_cast<uint32_t>(span.x); x < static_cast<uint32_t>(span.x) + span.len; ++x, ++dst) {
-                SCALED_IMAGE_RANGE_X
-                auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+            for (auto x = start; x < start + len; ++x, ++dst) {
+                auto src = scaler.sample(row);
                 if (alpha < 255) src = ALPHA_BLEND(src, alpha);
                 *dst = src + ALPHA_BLEND(*dst, IA(src));
             }
         }
     } else if (surface->channelSize == sizeof(uint8_t)) {
         for (auto& span : image.rle->spans) {
-            SCALED_IMAGE_RANGE_Y(span.y)
-            auto dst = &surface->buf8[span.y * surface->stride + span.x];
+            int32_t start, len;
+            SwImageScaler::Row row;
+            if (!span.fetch(bbox, start, len) || !scaler.row(start, span.y, row)) continue;
+            auto dst = &surface->buf8[span.y * surface->stride + start];
             auto alpha = MULTIPLY(span.coverage, opacity);
-            for (uint32_t x = static_cast<uint32_t>(span.x); x < static_cast<uint32_t>(span.x) + span.len; ++x, ++dst) {
-                SCALED_IMAGE_RANGE_X
-                auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
+            for (auto x = start; x < start + len; ++x, ++dst) {
+                auto src = scaler.sample(row);
                 *dst = MULTIPLY(A(src), alpha);
             }
         }
@@ -752,17 +684,22 @@ static bool _rasterScaledRleImage(SwSurface* surface, const SwImage& image, cons
 }
 
 template<bool Rle>
-static bool _rasterScaledImageDispatch(SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity)
+static bool _rasterScaledImageDispatch(SwSurface* surface, const SwImageScaler& scaler, RenderRegion bbox, uint8_t opacity)
 {
-    Matrix itransform;
-    if (!inverse(&transform, &itransform)) return true;
+    if (scaler.columns.empty()) return true;
 
+    // A dirty region may cover only part of the prepared scanline.
+    bbox.xMin = std::max(bbox.xMin, scaler.xMin);
+    bbox.xMax = std::min(bbox.xMax, scaler.xMin + int32_t(scaler.columns.count));
+    if (bbox.xMin >= bbox.xMax) return true;
+
+    const auto& image = scaler.image;
     if (_compositing(surface)) {
-        if (_matting(surface)) return (Rle ? _rasterScaledMattedRleImage : _rasterScaledMattedImage)(surface, image, &itransform, bbox, opacity);
-        return (Rle ? _rasterScaledMaskedRleImage : _rasterScaledMaskedImage)(surface, image, &itransform, bbox, opacity);
+        if (_matting(surface)) return (Rle ? _rasterScaledMattedRleImage : _rasterScaledMattedImage)(surface, image, scaler, bbox, opacity);
+        return (Rle ? _rasterScaledMaskedRleImage : _rasterScaledMaskedImage)(surface, image, scaler, bbox, opacity);
     }
-    if (_blending(surface)) return (Rle ? _rasterScaledBlendingRleImage : _rasterScaledBlendingImage)(surface, image, &itransform, bbox, opacity);
-    return (Rle ? _rasterScaledRleImage : _rasterScaledImage)(surface, image, &itransform, bbox, opacity);
+    if (_blending(surface)) return (Rle ? _rasterScaledBlendingRleImage : _rasterScaledBlendingImage)(surface, image, scaler, bbox, opacity);
+    return (Rle ? _rasterScaledRleImage : _rasterScaledImage)(surface, image, scaler, bbox, opacity);
 }
 
 /************************************************************************/
@@ -1327,14 +1264,14 @@ void rasterPremultiplySurface(RenderSurface* surface)
     }
 }
 
-bool rasterScaledImage(SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity)
+bool rasterScaledImage(SwSurface* surface, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
-    return _rasterScaledImageDispatch<false>(surface, image, transform, bbox, opacity);
+    return _rasterScaledImageDispatch<false>(surface, scaler, bbox, opacity);
 }
 
-bool rasterScaledRleImage(SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity)
+bool rasterScaledRleImage(SwSurface* surface, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
-    return _rasterScaledImageDispatch<true>(surface, image, transform, bbox, opacity);
+    return _rasterScaledImageDispatch<true>(surface, scaler, bbox, opacity);
 }
 
 bool rasterDirectImage(SwSurface* surface, const SwImage& image, const RenderRegion& bbox, uint8_t opacity)

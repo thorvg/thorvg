@@ -293,6 +293,42 @@ struct SwImage
     bool alphaIgnored = false;  // If true, the alpha channel can be ignored.
 };
 
+struct SwImageScaler
+{
+    // one entry per destination column. Nearest only uses x.
+    struct Column
+    {
+        uint32_t x;
+        union {
+            uint32_t width;  // clipped downsampling window.
+            uint8_t weight;  // horizontal bilinear weight.
+        };
+    };
+
+    // each scanline or RLE span advances its own cursor.
+    struct Row
+    {
+        const Column* column;
+        const uint32_t* src, *next;
+        union {
+            uint32_t height;
+            uint8_t weight;
+        };
+    };
+
+    Array<Column> columns;
+    const SwImage& image;
+    int32_t xMin;  // destination X of columns[0].
+    uint32_t radius;  // downsampling radius in source pixels. Zero for nearest or bilinear sampling.
+    float scaleY, offsetY;  // scale and offset for mapping destination Y to source Y.
+
+    SwImageScaler(const SwImage& image) : image(image) {}
+
+    void prepare(const Matrix& transform, const RenderRegion& bbox);
+    bool row(int32_t x, int32_t y, Row& row) const;
+    uint32_t sample(Row& row) const;
+};
+
 typedef uint8_t (*SwMask)(uint8_t s, uint8_t d, uint8_t a);                       // src, dst, alpha
 typedef uint32_t (*SwBlender)(const SwSurface* surface, uint32_t s, uint32_t d);  // src, dst
 typedef uint32_t (*SwBlenderA)(uint32_t s, uint32_t d, uint8_t a);                // src, dst, alpha
@@ -539,9 +575,9 @@ void rasterInit();
 Result rasterCompositor(SwSurface* surface);
 bool rasterShape(SwSurface* surface, SwShape* shape, const RenderRegion& bbox, RenderColor& c);
 bool rasterTexmapPolygon(SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity);
-bool rasterScaledImage(SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity);
+bool rasterScaledImage(SwSurface* surface, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity);
 bool rasterDirectImage(SwSurface* surface, const SwImage& image, const RenderRegion& bbox, uint8_t opacity);
-bool rasterScaledRleImage(SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity);
+bool rasterScaledRleImage(SwSurface* surface, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity);
 bool rasterDirectRleImage(SwSurface* surface, const SwImage& image, const RenderRegion& bbox, uint8_t opacity);
 bool rasterStroke(SwSurface* surface, SwShape* shape, const RenderRegion& bbox, RenderColor& c);
 bool rasterGradientShape(SwSurface* surface, SwShape* shape, const RenderRegion& bbox, const Fill* fdata, uint8_t opacity);
