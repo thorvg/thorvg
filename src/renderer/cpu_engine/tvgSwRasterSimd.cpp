@@ -43,25 +43,15 @@ static __m256i avxScalePixels(__m256i pixels, __m256i factors)
     return _mm256_or_si256(_mm256_srli_epi16(even, 8), _mm256_andnot_si256(mask, odd));
 }
 
-uint32_t avxRasterDownScaler(const uint32_t* img, uint32_t stride, uint32_t w, TVG_UNUSED uint32_t h, float sx, TVG_UNUSED float sy, int32_t miny, int32_t maxy, int32_t n)
+uint32_t avxRasterDownScaler(const uint32_t* src, uint32_t stride, uint32_t w, uint32_t h, uint32_t inc)
 {
     // At most 4*4 pixels contribute, so each channel sum fits in uint16_t.
     auto sum = _mm_setzero_si128();
 
-    auto minx = static_cast<int32_t>(sx) - n;
-    if (minx < 0) minx = 0;
-
-    auto maxx = static_cast<int32_t>(sx) + n;
-    if (maxx >= static_cast<int32_t>(w)) maxx = w;
-
-    auto inc = (n / 2) + 1;
-    n = 0;
-
-    auto src = img + minx + miny * stride;
-
-    for (auto y = miny; y < maxy; y += inc) {
+    uint32_t n = 0;
+    for (uint32_t y = 0; y < h; y += inc) {
         auto p = src;
-        for (auto x = minx; x < maxx; x += inc, p += inc) {
+        for (uint32_t x = 0; x < w; x += inc, p += inc) {
             sum = _mm_add_epi16(sum, _mm_cvtepu8_epi16(_mm_cvtsi32_si128(*p)));
             ++n;
         }
@@ -427,27 +417,17 @@ void neonRasterPremultiply(uint32_t* buffer, uint32_t width)
     cRasterPremultiply(buffer + x, width - x);
 }
 
-uint32_t neonRasterDownScaler(const uint32_t* img, uint32_t stride, uint32_t w, TVG_UNUSED uint32_t h, float sx, TVG_UNUSED float sy, int32_t miny, int32_t maxy, int32_t n)
+uint32_t neonRasterDownScaler(const uint32_t* src, uint32_t stride, uint32_t w, uint32_t h, uint32_t inc)
 {
-    // Each clipped span is at most 2*n; stepping by floor(n/2)+1 takes at most 4 samples per axis.
+    // The sampling step limits each axis to at most four samples.
     // At most 4*4 pixels contribute, so each channel sum is <= 16*255=4080 and fits in uint16_t.
     // vaddw_u8 widens and accumulates 8-bit channels into uint16x8_t in one instruction.
     uint16x8_t sum = vdupq_n_u16(0);
 
-    auto minx = static_cast<int32_t>(sx) - n;
-    if (minx < 0) minx = 0;
-
-    auto maxx = static_cast<int32_t>(sx) + n;
-    if (maxx >= static_cast<int32_t>(w)) maxx = w;
-
-    auto inc = (n / 2) + 1;
-    n = 0;
-
-    auto src = img + minx + miny * stride;
-
-    for (auto y = miny; y < maxy; y += inc) {
+    uint32_t n = 0;
+    for (uint32_t y = 0; y < h; y += inc) {
         auto p = src;
-        for (auto x = minx; x < maxx; x += inc, p += inc) {
+        for (uint32_t x = 0; x < w; x += inc, p += inc) {
             sum = vaddw_u8(sum, vreinterpret_u8_u32(vdup_n_u32(*p)));
             ++n;
         }

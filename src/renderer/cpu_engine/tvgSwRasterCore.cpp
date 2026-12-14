@@ -30,7 +30,7 @@
     #if defined(_MSC_VER)
         #include <intrin.h>
     #endif
-    uint32_t avxRasterDownScaler(const uint32_t* img, uint32_t stride, uint32_t w, TVG_UNUSED uint32_t h, float sx, TVG_UNUSED float sy, int32_t miny, int32_t maxy, int32_t n);
+    uint32_t avxRasterDownScaler(const uint32_t* src, uint32_t stride, uint32_t w, uint32_t h, uint32_t inc);
     void avxRasterTranslucentPixels(uint32_t* dst, uint32_t* src, uint32_t len, uint8_t opacity);
     void avxRasterSolidPixels(uint32_t* dst, uint32_t* src, uint32_t len, uint8_t opacity);
     void avxRasterSolidPixel32(uint32_t* dst, uint32_t val, uint32_t offset, int32_t len);
@@ -48,7 +48,7 @@
     #endif
     void neonRasterUnpremultiply(uint32_t* buffer, uint32_t width);
     void neonRasterPremultiply(uint32_t* buffer, uint32_t width);
-    uint32_t neonRasterDownScaler(const uint32_t* img, uint32_t stride, uint32_t w, TVG_UNUSED uint32_t h, float sx, TVG_UNUSED float sy, int32_t miny, int32_t maxy, int32_t n);
+    uint32_t neonRasterDownScaler(const uint32_t* src, uint32_t stride, uint32_t w, uint32_t h, uint32_t inc);
     void neonRasterTranslucentPixels(uint32_t* dst, uint32_t* src, uint32_t len, uint8_t opacity);
     void neonRasterSolidPixels(uint32_t* dst, uint32_t* src, uint32_t len, uint8_t opacity);
     void neonRasterSolidPixel32(uint32_t* dst, uint32_t val, uint32_t offset, int32_t len);
@@ -110,24 +110,14 @@ void cRasterPremultiply(uint32_t* buffer, uint32_t width)
     }
 }
 
-uint32_t cRasterDownScaler(const uint32_t* img, uint32_t stride, uint32_t w, TVG_UNUSED uint32_t h, float sx, TVG_UNUSED float sy, int32_t miny, int32_t maxy, int32_t n)
+uint32_t cRasterDownScaler(const uint32_t* src, uint32_t stride, uint32_t w, uint32_t h, uint32_t inc)
 {
     size_t c[4] = {0, 0, 0, 0};
 
-    auto minx = static_cast<int32_t>(sx) - n;
-    if (minx < 0) minx = 0;
-
-    auto maxx = static_cast<int32_t>(sx) + n;
-    if (maxx >= static_cast<int32_t>(w)) maxx = w;
-
-    auto inc = (n / 2) + 1;
-    n = 0;
-
-    auto src = img + minx + miny * stride;
-
-    for (auto y = miny; y < maxy; y += inc) {
+    uint32_t n = 0;
+    for (uint32_t y = 0; y < h; y += inc) {
         auto p = src;
-        for (auto x = minx; x < maxx; x += inc, p += inc) {
+        for (uint32_t x = 0; x < w; x += inc, p += inc) {
             c[0] += A(*p);
             c[1] += C1(*p);
             c[2] += C2(*p);
@@ -257,7 +247,7 @@ bool cRasterABGRtoARGB(RenderSurface* surface)
 /************************************************************************/
 
 #if defined(THORVG_AVX_SUPPORT) || defined(THORVG_NEON_SUPPORT)
-    uint32_t (*rasterDownScaler)(const uint32_t*, uint32_t, uint32_t, uint32_t, float, float, int32_t, int32_t, int32_t) = cRasterDownScaler;
+    uint32_t (*rasterDownScaler)(const uint32_t*, uint32_t, uint32_t, uint32_t, uint32_t) = cRasterDownScaler;
     void (*rasterUnpremultiply)(uint32_t*, uint32_t) = cRasterUnpremultiply;
     void (*rasterPremultiply)(uint32_t*, uint32_t) = cRasterPremultiply;
     void (*rasterTranslucentPixels)(uint32_t*, uint32_t*, uint32_t, uint8_t) = cRasterTranslucentPixels;

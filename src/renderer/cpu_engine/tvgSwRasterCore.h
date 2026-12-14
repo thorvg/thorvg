@@ -25,7 +25,7 @@
 
 #include "tvgSwCommon.h"
 
-uint32_t cRasterDownScaler(const uint32_t*, uint32_t, uint32_t, uint32_t, float, float, int32_t, int32_t, int32_t);
+uint32_t cRasterDownScaler(const uint32_t*, uint32_t, uint32_t, uint32_t, uint32_t);
 void cRasterUnpremultiply(uint32_t*, uint32_t);
 void cRasterPremultiply(uint32_t*, uint32_t);
 void cRasterTranslucentPixels(uint32_t*, uint32_t*, uint32_t, uint8_t);
@@ -37,7 +37,7 @@ bool cRasterABGRtoARGB(RenderSurface*);
 void cRasterGaussianFilterRow(uint8_t*, const uint8_t*, int32_t, int32_t, float);
 
 #if defined(THORVG_AVX_SUPPORT) || defined(THORVG_NEON_SUPPORT)
-    extern uint32_t (*rasterDownScaler)(const uint32_t*, uint32_t, uint32_t, uint32_t, float, float, int32_t, int32_t, int32_t);
+    extern uint32_t (*rasterDownScaler)(const uint32_t*, uint32_t, uint32_t, uint32_t, uint32_t);
     extern void (*rasterUnpremultiply)(uint32_t*, uint32_t);
     extern void (*rasterPremultiply)(uint32_t*, uint32_t);
     extern void (*rasterTranslucentPixels)(uint32_t*, uint32_t*, uint32_t, uint8_t);

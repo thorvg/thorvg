@@ -183,6 +183,7 @@ struct SwShapeTask : SwTask
 struct SwImageTask : SwTask
 {
     SwImage image;
+    SwImageScaler scaler{image};
     RenderSurface* source;                //Image source
 
     ~SwImageTask()
@@ -217,6 +218,7 @@ struct SwImageTask : SwTask
             if (updateImage) imageReset(image);
             if (!image.data || image.w == 0 || image.h == 0) goto err;
             if (!imagePrepare(image, transform, clipBox, curBox, renderer->mpool, tid)) goto err;
+            if (image.method == SwImage::Method::Scaled) scaler.prepare(transform, curBox);
             valid = true;
             if (clips.count > 0) {
                 if (!imageGenRle(image, curBox, renderer->mpool, tid, false)) goto err;
@@ -424,7 +426,7 @@ bool SwRenderer::renderImage(RenderData data)
             if (image.rle && image.rle->invalid()) return true;
 
             if (image.method == SwImage::Method::Direct) return (image.rle ? rasterDirectRleImage : rasterDirectImage)(surface, image, bbox, opacity);
-            if (image.method == SwImage::Method::Scaled) return (image.rle ? rasterScaledRleImage : rasterScaledImage)(surface, image, transform, bbox, opacity);
+            if (image.method == SwImage::Method::Scaled) return (image.rle ? rasterScaledRleImage : rasterScaledImage)(surface, task->scaler, bbox, opacity);
             if (!image.rle) return rasterTexmapPolygon(surface, image, transform, bbox, opacity);
 
             // create an intermediate buffer for RLE clipping.
