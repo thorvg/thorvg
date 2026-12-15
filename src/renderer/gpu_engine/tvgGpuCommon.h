@@ -114,6 +114,18 @@ private:
     void updateDir(float value, int8_t& prevDir, uint8_t& changes);
 };
 
+static inline bool gpuNativeBlend(BlendMethod method)
+{
+    return method == BlendMethod::Normal || method == BlendMethod::Screen || method == BlendMethod::Exclusion || method == BlendMethod::Add;
+}
+
+// Estimate the cost of a partial MSAA resolve in pixels. Budget 1 MiB of
+// RGBA8 output for each saved blit to avoid resolving large empty gaps.
+static inline uint64_t gpuResolveCost(const RenderRegion& region)
+{
+    return static_cast<uint64_t>(region.w()) * region.h() + 512 * 512;
+}
+
 enum class GpuBatchKind : uint8_t
 {
     Single = 0,
@@ -145,6 +157,7 @@ struct GpuBatchRequest
     uint32_t indexCount = 0;
     bool selfDisjoint = false;
     bool ySorted = false;
+    bool partialResolve = false;
 };
 
 // Track actual draw bounds, including gaps inside their union. The scheduler
@@ -168,6 +181,7 @@ struct GpuBatchSlot
     uint32_t indexCount = 0;
     uint32_t itemCount = 0;
     bool selfDisjoint = false;
+    bool partialResolve = false;
 };
 
 struct GpuScheduleMatch

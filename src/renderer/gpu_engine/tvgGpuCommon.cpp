@@ -986,7 +986,11 @@ bool GpuBatchScheduler::canMerge(const GpuBatchSlot& slot, const GpuBatchRequest
     if (!(slot.key == req.key)) return false;
     if (slot.vertexCount > GPU_BATCH_VERTEX_MAX_COUNT - req.vertexCount) return false;
     if (slot.indexCount > GPU_BATCH_INDEX_MAX_COUNT - req.indexCount) return false;
-    return !req.selfDisjoint || slot.bounds.regions.count < GPU_BATCH_REGION_MAX_COUNT;
+    if (!req.selfDisjoint) return true;
+    if (slot.bounds.regions.count >= GPU_BATCH_REGION_MAX_COUNT) return false;
+    if (!slot.partialResolve && !req.partialResolve) return true;
+    const auto& region = slot.bounds.region;
+    return gpuResolveCost(RenderRegion::add(region, req.bounds)) <= gpuResolveCost(region) + gpuResolveCost(req.bounds);
 }
 
 void GpuBatchScheduler::commitMerge(GpuBatchSlot& slot, const GpuBatchRequest& req)
@@ -994,6 +998,7 @@ void GpuBatchScheduler::commitMerge(GpuBatchSlot& slot, const GpuBatchRequest& r
     slot.vertexCount += req.vertexCount;
     slot.indexCount += req.indexCount;
     ++slot.itemCount;
+    slot.partialResolve |= req.partialResolve;
     if (slot.selfDisjoint || slot.itemCount <= GPU_BATCH_COARSE_REGION_CAP) slot.bounds.add(req.bounds);
     else {
         slot.bounds.region.add(req.bounds);
@@ -1009,6 +1014,7 @@ void GpuBatchScheduler::initSlot(GpuBatchSlot& slot, const GpuBatchRequest& req)
     slot.indexCount = req.indexCount;
     slot.itemCount = 1;
     slot.selfDisjoint = req.selfDisjoint;
+    slot.partialResolve = req.partialResolve;
 }
 
 GpuScheduleMatch GpuBatchScheduler::schedule(void* owner, void* const* tasks, uint32_t taskCount, const GpuBatchRequest& req)

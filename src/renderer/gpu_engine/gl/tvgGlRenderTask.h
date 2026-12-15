@@ -99,6 +99,7 @@ struct GlRenderTask
     RenderRegion viewport = {};
     uint32_t indexCnt = 0;
     uint32_t indexOffset = 0;
+    GLuint backdrop = 0;
     Array<GlVertexLayout> vertexLayout;
     Array<GlBindingResource> bindResources;
     uint32_t arrayOffset = 0;
@@ -169,7 +170,8 @@ struct GlComposeTask : GlRenderTask
     ~GlComposeTask();
 
     void run(GlStateCache& state) override;
-    void onResolve(GlStateCache& state);
+    void resolve(GlStateCache& state, const RenderRegion& region);
+    uint32_t resolveBackdrop(GlStateCache& state, GpuBatchBounds& writes, uint32_t first);
     void setRenderSize(uint32_t width, uint32_t height)
     {
         renderWidth = width;
@@ -217,25 +219,6 @@ struct GlDrawBlitTask : GlComposeTask
     uint32_t parentHeight = 0;
 };
 
-struct GlSceneBlendTask : GlComposeTask
-{
-    GlSceneBlendTask(GlProgram* program, GLuint target, GlRenderTarget* fbo, Array<GlRenderTask*>&& tasks) :
-        GlComposeTask(program, target, fbo, std::move(tasks)) {}
-
-    void setParentSize(uint32_t width, uint32_t height)
-    {
-        parentWidth = width;
-        parentHeight = height;
-    }
-
-    void run(GlStateCache& state) override;
-
-    GlRenderTarget* srcFbo = nullptr;
-    GlRenderTarget* dstCopyFbo = nullptr;
-    uint32_t parentWidth = 0;
-    uint32_t parentHeight = 0;
-};
-
 struct GlClipTask : GlRenderTask
 {
     GlClipTask(GlRenderTask* clip, GlRenderTask* mask) :
@@ -253,35 +236,15 @@ struct GlClipTask : GlRenderTask
     GlRenderTask* maskTask;
 };
 
-struct GlDirectBlendTask : GlRenderTask
+struct GlComplexBlendTask : GlDrawBlitTask
 {
-    GlDirectBlendTask(GlProgram* program, GlRenderTarget* dstFbo, GlRenderTarget* dstCopyFbo, const RenderRegion& copyRegion) :
-        GlRenderTask(program), dstFbo(dstFbo), dstCopyFbo(dstCopyFbo), copyRegion(copyRegion) {}
-
-    void run(GlStateCache& state) override;
-
-    GlRenderTarget* dstFbo;
-    GlRenderTarget* dstCopyFbo;
-    RenderRegion copyRegion;
-};
-
-struct GlComplexBlendTask : GlRenderTask
-{
-    GlComplexBlendTask(GlProgram* program, GlRenderTarget* dstFbo, GlRenderTarget* dstCopyFbo, GlRenderTask* stencilTask, GlComposeTask* composeTask) :
-        GlRenderTask(program), dstFbo(dstFbo), dstCopyFbo(dstCopyFbo), stencilTask(stencilTask), composeTask(composeTask) {}
-    ~GlComplexBlendTask()
-    {
-        delete (stencilTask);
-        delete (composeTask);
-    }
+    using GlDrawBlitTask::GlDrawBlitTask;
+    ~GlComplexBlendTask() { delete stencilTask; }
 
     void run(GlStateCache& state) override;
     void normalizeDrawDepth(int32_t maxDepth) override;
 
-    GlRenderTarget* dstFbo;
-    GlRenderTarget* dstCopyFbo;
-    GlRenderTask* stencilTask;
-    GlComposeTask* composeTask;
+    GlRenderTask* stencilTask = nullptr;
 };
 
 struct GlGaussianBlurTask : GlRenderTask

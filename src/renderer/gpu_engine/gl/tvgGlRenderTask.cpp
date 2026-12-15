@@ -24,15 +24,6 @@
 #include "tvgGlGpuBuffer.h"
 #include "tvgGlRenderPass.h"
 
-#if !defined(THORVG_GL_TARGET_GL)
-static void clearColorTarget(GlStateCache& state, uint32_t width, uint32_t height)
-{
-    state.scissor(0, 0, width, height);
-    state.clearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    GL_CHECK(glClear(GL_COLOR_BUFFER_BIT));
-}
-#endif
-
 /************************************************************************/
 /* GlRenderTask Class Implementation                                    */
 /************************************************************************/
@@ -81,7 +72,6 @@ void GlRenderTask::run(GlStateCache& state)
         }
     }
 
-    // Native blending on premultiplied shader output.
     switch (blendMethod) {
         case BlendMethod::Normal:
             state.blendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -95,7 +85,12 @@ void GlRenderTask::run(GlStateCache& state)
         case BlendMethod::Add:  // Porter-Duff lighter: add both RGB and alpha.
             state.blendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
             break;
-        default: break;
+        default:
+            // Custom shaders already include the destination in their output.
+            state.bindTexture2D(GL_TEXTURE1, backdrop);
+            program->setSampler(GlShaderUniform::DestinationTexture, 1);
+            state.blendFuncSeparate(GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
+            break;
     }
 
     if (useDrawArrays) {
@@ -289,6 +284,8 @@ void GlStencilCoverTask::stage(GlStageBuffer& gpuBuffer)
 
 void GlStencilCoverTask::stage(GlStageBuffer& gpuBuffer, Item* batch, uint32_t count)
 {
+    // The scheduler guarantees disjoint covers, including native draws.
+    viewport = batch[0].viewport;
     uint32_t i = 0;
     while (i < count) {
         const auto& first = batch[i];
@@ -328,6 +325,7 @@ void GlStencilCoverTask::stage(GlStageBuffer& gpuBuffer, Item* batch, uint32_t c
         auto sTask = new GlRenderTask(stencilProgram);
         sTask->setViewMatrix(first.viewMatrix);
         sTask->drawDepth = depth;
+        viewport.add(mergedViewport);
         sTask->setViewport(mergedViewport);
         sTask->addVertexLayout(GlVertexLayout{0, 2, sizeof(Point), vOffset, GL_FLOAT, GL_FALSE, gpuBuffer.getBufferId()});
         sTask->setDrawRange(iOffset, totalIndices);
@@ -339,6 +337,7 @@ void GlStencilCoverTask::stage(GlStageBuffer& gpuBuffer, Item* batch, uint32_t c
     while (i < count) {
         if (batch[i].cover) {
             auto cTask = batch[i].cover;
+            if (cTask->backdrop) backdrop = cTask->backdrop;
             batch[i].cover = nullptr;
             if (batch[i].hasColor) addStencilCoverSolidLayout(cTask, &gpuBuffer, batch[i].bbox, batch[i].color);
             else addStencilCoverPositionLayout(cTask, &gpuBuffer, batch[i].bbox);
@@ -460,24 +459,63 @@ void GlComposeTask::run(GlStateCache& state)
     state.viewport(0, 0, renderWidth, renderHeight);
     state.scissor(0, 0, renderWidth, renderHeight);
 
-    for (auto& p : tasks) p->run(state);
+    // Resolve in final draw order, after scheduling and batch promotion.
+    GpuBatchBounds writes;
+    uint32_t backdropEnd = 0;
+    for (uint32_t i = 0; i < tasks.count; ++i) {
+        auto task = tasks[i];
+        if (task->backdrop && i >= backdropEnd) backdropEnd = resolveBackdrop(state, writes, i);
+        task->run(state);
+    }
 
 #if defined(THORVG_GL_TARGET_GLES)
     // only OpenGLES has tiled base framebuffer and discard function
     GLenum attachments[2] = {GL_STENCIL_ATTACHMENT, GL_DEPTH_ATTACHMENT };
     GL_CHECK(glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, attachments));
 #endif
-    // reset scissor box
-    state.scissor(0, 0, fbo->width, fbo->height);
-    onResolve(state);
+    resolve(state, {0, 0, int32_t(renderWidth), int32_t(renderHeight)});
 }
 
-
-void GlComposeTask::onResolve(GlStateCache& state)
+uint32_t GlComposeTask::resolveBackdrop(GlStateCache& state, GpuBatchBounds& writes, uint32_t first)
 {
+    // The multisample color attachment and its resolve texture are distinct.
+    // A later draw can use the same texture until it reads a modified pixel.
+    auto region = tasks[first]->viewport;
+    auto cost = gpuResolveCost(region);
+    writes.reset(region, renderHeight > renderWidth);
+    auto end = first + 1;
+    auto pending = end;
+    for (; end < tasks.count; ++end) {
+        auto task = tasks[end];
+        if (task->viewport.invalid()) break;
+        if (!task->backdrop) continue;
+
+        // Include intervening native draws only if another blend needs them.
+        while (pending < end) {
+            writes.add(tasks[pending++]->viewport);
+        }
+        if (writes.intersects(task->viewport)) break;
+        region.add(task->viewport);
+        cost += gpuResolveCost(task->viewport);
+    }
+
+    if (gpuResolveCost(region) <= cost) resolve(state, region);
+    else {
+        // Sparse draws can share the same framebuffer bindings.
+        for (auto i = first; i < end; ++i) {
+            if (tasks[i]->backdrop) resolve(state, tasks[i]->viewport);
+        }
+    }
+    state.bindFramebuffer(GL_FRAMEBUFFER, getSelfFbo());
+    return end;
+}
+
+void GlComposeTask::resolve(GlStateCache& state, const RenderRegion& region)
+{
+    state.scissor(region.sx(), region.sy(), region.sw(), region.sh());
     state.bindFramebuffer(GL_READ_FRAMEBUFFER, getSelfFbo());
     state.bindFramebuffer(GL_DRAW_FRAMEBUFFER, getResolveFboId());
-    GL_CHECK(glBlitFramebuffer(0, 0, renderWidth, renderHeight, 0, 0, renderWidth, renderHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST));
+    GL_CHECK(glBlitFramebuffer(region.xMin, region.yMin, region.xMax, region.yMax, region.xMin, region.yMin, region.xMax, region.yMax, GL_COLOR_BUFFER_BIT, GL_NEAREST));
 }
 
 /************************************************************************/
@@ -515,52 +553,10 @@ void GlDrawBlitTask::run(GlStateCache& state)
 
     state.bindFramebuffer(GL_FRAMEBUFFER, targetFbo);
     state.viewport(0, 0, parentWidth, parentHeight);
-    state.scissor(0, 0, parentWidth, parentHeight);
-
+    if (backdrop) state.disable(GL_DEPTH_TEST);
     GlRenderTask::run(state);
+    if (backdrop) state.enable(GL_DEPTH_TEST);
 }
-
-
-/************************************************************************/
-/* GlSceneBlendTask Class Implementation                                  */
-/************************************************************************/
-
-void GlSceneBlendTask::run(GlStateCache& state)
-{
-    GlComposeTask::run(state);
-
-    const auto width = srcFbo->width;
-    const auto height = srcFbo->height;
-    if (width <= 0 || height <= 0) return;
-
-    const auto& vp = viewport;
-
-#if defined(THORVG_GL_TARGET_GL)
-    state.bindFramebuffer(GL_READ_FRAMEBUFFER, targetFbo);
-    state.bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstCopyFbo->resolvedFbo);
-    state.viewport(0, 0, dstCopyFbo->width, dstCopyFbo->height);
-    state.scissor(0, 0, dstCopyFbo->width, dstCopyFbo->height);
-    GL_CHECK(glBlitFramebuffer(vp.xMin, vp.yMin, vp.xMax, vp.yMax, 0, 0, vp.w(), vp.h(), GL_COLOR_BUFFER_BIT, GL_LINEAR));
-#else // TODO: create partial buffer when MSAA is disabled
-    state.bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstCopyFbo->resolvedFbo);
-    if (vp.xMin != 0 || vp.yMin != 0 || dstCopyFbo->width != static_cast<uint32_t>(vp.w()) || dstCopyFbo->height != static_cast<uint32_t>(vp.h())) clearColorTarget(state, dstCopyFbo->width, dstCopyFbo->height);
-    state.bindFramebuffer(GL_READ_FRAMEBUFFER, srcFbo->fbo);
-    state.viewport(0, 0, width, height);
-    state.scissor(vp.xMin, vp.yMin, vp.w(), vp.h());
-    GL_CHECK(glBlitFramebuffer(vp.xMin, vp.yMin, vp.xMax, vp.yMax, vp.xMin, vp.yMin, vp.xMax, vp.yMax, GL_COLOR_BUFFER_BIT, GL_NEAREST));
-#endif
-
-    state.bindFramebuffer(GL_FRAMEBUFFER, targetFbo);
-    state.viewport(0, 0, parentWidth, parentHeight);
-    state.scissor(0, 0, parentWidth, parentHeight);
-
-    state.disable(GL_DEPTH_TEST);
-    state.disable(GL_BLEND);
-    GlRenderTask::run(state);
-    state.enable(GL_BLEND);
-    state.enable(GL_DEPTH_TEST);
-}
-
 
 /************************************************************************/
 /* GlClipTask Class Implementation                                      */
@@ -599,75 +595,14 @@ void GlClipTask::normalizeDrawDepth(int32_t maxDepth)
 }
 
 /************************************************************************/
-/* GlDirectBlendTask Class Implementation                               */
-/************************************************************************/
-
-void GlDirectBlendTask::run(GlStateCache& state)
-{
-    auto width = copyRegion.w();
-    auto height = copyRegion.h();
-    if (width <= 0 || height <= 0) return;
-
-    auto x = copyRegion.sx();
-    auto y = copyRegion.sy();
-    const auto fboW = dstFbo->width;
-    const auto fboH = dstFbo->height;
-    if (fboW <= 0 || fboH <= 0) return;
-
-    state.bindFramebuffer(GL_READ_FRAMEBUFFER, dstFbo->fbo);
-    state.bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstCopyFbo->resolvedFbo);
-
-#if defined(THORVG_GL_TARGET_GL)
-    state.viewport(0, 0, width, height);
-    state.scissor(0, 0, width, height);
-    GL_CHECK(glBlitFramebuffer(x, y, x + width, y + height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_LINEAR));
-#else // TODO: create partial buffer when MSAA is disabled
-    if (x != 0 || y != 0 || dstCopyFbo->width != static_cast<uint32_t>(width) || dstCopyFbo->height != static_cast<uint32_t>(height)) clearColorTarget(state, dstCopyFbo->width, dstCopyFbo->height);
-    state.viewport(0, 0, fboW, fboH);
-    state.scissor(x, y, width, height);
-    GL_CHECK(glBlitFramebuffer(x, y, x + width, y + height, x, y, x + width, y + height, GL_COLOR_BUFFER_BIT, GL_NEAREST));
-#endif
-    state.bindFramebuffer(GL_FRAMEBUFFER, dstFbo->fbo);
-    const auto& dstVp = dstFbo->viewport;
-    state.viewport(0, 0, dstVp.w(), dstVp.h());
-
-    state.disable(GL_BLEND);
-    GlRenderTask::run(state);
-    state.enable(GL_BLEND);
-}
-
-
-/************************************************************************/
 /* GlComplexBlendTask Class Implementation                              */
 /************************************************************************/
 
 void GlComplexBlendTask::run(GlStateCache& state)
 {
-    composeTask->run(state);
-
-    const auto width = dstFbo->width;
-    const auto height = dstFbo->height;
-    if (width <= 0 || height <= 0) return;
-
-    state.bindFramebuffer(GL_READ_FRAMEBUFFER, dstFbo->fbo);
-    state.bindFramebuffer(GL_DRAW_FRAMEBUFFER, dstCopyFbo->resolvedFbo);
-
-    const auto& vp = viewport;
-
-#if defined(THORVG_GL_TARGET_GL)
-    const auto& dstVp = dstFbo->viewport;
-    // copy the current fbo to the dstCopyFbo
-    state.viewport(0, 0, dstVp.w(), dstVp.h());
-    state.scissor(0, 0, dstVp.w(), dstVp.h());
-    GL_CHECK(glBlitFramebuffer(vp.xMin, vp.yMin, vp.xMax, vp.yMax, 0, 0, vp.w(), vp.h(), GL_COLOR_BUFFER_BIT, GL_LINEAR));
-#else // TODO: create partial buffer when MSAA is disabled
-    if (vp.xMin != 0 || vp.yMin != 0 || dstCopyFbo->width != static_cast<uint32_t>(vp.w()) || dstCopyFbo->height != static_cast<uint32_t>(vp.h())) clearColorTarget(state, dstCopyFbo->width, dstCopyFbo->height);
-    state.viewport(0, 0, width, height);
-    state.scissor(vp.xMin, vp.yMin, vp.w(), vp.h());
-    GL_CHECK(glBlitFramebuffer(vp.xMin, vp.yMin, vp.xMax, vp.yMax, vp.xMin, vp.yMin, vp.xMax, vp.yMax, GL_COLOR_BUFFER_BIT, GL_NEAREST));
-#endif
-
-    state.bindFramebuffer(GL_FRAMEBUFFER, dstFbo->fbo);
+    GlComposeTask::run(state);
+    state.bindFramebuffer(GL_FRAMEBUFFER, targetFbo);
+    state.viewport(0, 0, parentWidth, parentHeight);
 
     state.enable(GL_STENCIL_TEST);
     state.colorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
@@ -683,12 +618,9 @@ void GlComplexBlendTask::run(GlStateCache& state)
     state.stencilFunc(GL_NOTEQUAL, 0x0, 0xFF);
     state.stencilOp(GL_REPLACE, GL_KEEP, GL_REPLACE);
 
-    state.disable(GL_BLEND);
-
     GlRenderTask::run(state);
 
     state.disable(GL_STENCIL_TEST);
-    state.enable(GL_BLEND);
 }
 
 

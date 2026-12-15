@@ -43,7 +43,6 @@ enum class GlShaderUniformBlock : uint8_t
     Viewport,
     DropShadow,
     Params,
-    BlendRegion,
     GradientInfo,
     ColorInfo,
     Count,
