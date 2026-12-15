@@ -345,12 +345,20 @@ static void _rasterPolygonImageSegment8(TexmapCtx& ctx, int yStart, int yEnd, TV
     ctx.va = _va;
 }
 
-static void _rasterPolygonImageSegment(TexmapCtx& ctx, int yStart, int yEnd, bool matting, bool needAA)
+static void _rasterPolygonImageSegment(TexmapCtx& ctx, int yStart, int yEnd, bool compositing, bool blending, bool needAA)
 {
-    if (ctx.surface->channelSize == sizeof(uint32_t)) _rasterPolygonImageSegment32(ctx, yStart, yEnd, matting, needAA);
+    if (compositing) {
+        if (!_matting(ctx.surface)) {
+            _rasterMaskedPolygonImageSegment(ctx, yStart, yEnd, needAA);
+            return;
+        }
+    } else if (blending) {
+        _rasterBlendingPolygonImageSegment(ctx, yStart, yEnd, needAA);
+        return;
+    }
+    if (ctx.surface->channelSize == sizeof(uint32_t)) _rasterPolygonImageSegment32(ctx, yStart, yEnd, compositing, needAA);
     else if (ctx.surface->channelSize == sizeof(uint8_t)) _rasterPolygonImageSegment8(ctx, yStart, yEnd, needAA);
 }
-
 
 /* This mapping algorithm is based on Mikael Kalms's. */
 static void _rasterPolygonImage(TexmapCtx& ctx, Polygon& polygon, bool needAA)
@@ -445,14 +453,7 @@ static void _rasterPolygonImage(TexmapCtx& ctx, Polygon& polygon, bool needAA)
             ctx.dxdyb = dxdy[0];
             ctx.xb = x[0] + dy * ctx.dxdyb + (off_y * ctx.dxdyb);
 
-            if (compositing) {
-                if (_matting(ctx.surface)) _rasterPolygonImageSegment(ctx, yi[0], yi[1], true, needAA);
-                else _rasterMaskedPolygonImageSegment(ctx, yi[0], yi[1], needAA);
-            } else if (blending) {
-                _rasterBlendingPolygonImageSegment(ctx, yi[0], yi[1], needAA);
-            } else {
-                _rasterPolygonImageSegment(ctx, yi[0], yi[1], false, needAA);
-            }
+            _rasterPolygonImageSegment(ctx, yi[0], yi[1], compositing, blending, needAA);
             upper = true;
         }
         //Draw lower segment if possibly visible
@@ -466,14 +467,7 @@ static void _rasterPolygonImage(TexmapCtx& ctx, Polygon& polygon, bool needAA)
             // Set right edge X-slope and perform subpixel pre-stepping
             ctx.dxdyb = dxdy[2];
             ctx.xb = x[1] + (1 - (y[1] - yi[1])) * ctx.dxdyb + (off_y * ctx.dxdyb);
-            if (compositing) {
-                if (_matting(ctx.surface)) _rasterPolygonImageSegment(ctx, yi[1], yi[2], true, needAA);
-                else _rasterMaskedPolygonImageSegment(ctx, yi[1], yi[2], needAA);
-            } else if (blending) {
-                _rasterBlendingPolygonImageSegment(ctx, yi[1], yi[2], needAA);
-            } else {
-                _rasterPolygonImageSegment(ctx, yi[1], yi[2], false, needAA);
-            }
+            _rasterPolygonImageSegment(ctx, yi[1], yi[2], compositing, blending, needAA);
         }
     //Longer edge is on the right side
     } else {
@@ -496,14 +490,7 @@ static void _rasterPolygonImage(TexmapCtx& ctx, Polygon& polygon, bool needAA)
             ctx.ua = u[0] + dy * ctx.dudya + (off_y * ctx.dudya);
             ctx.va = v[0] + dy * ctx.dvdya + (off_y * ctx.dvdya);
 
-            if (compositing) {
-                if (_matting(ctx.surface)) _rasterPolygonImageSegment(ctx, yi[0], yi[1], true, needAA);
-                else _rasterMaskedPolygonImageSegment(ctx, yi[0], yi[1], needAA);
-            } else if (blending) {
-                _rasterBlendingPolygonImageSegment(ctx, yi[0], yi[1], needAA);
-            } else {
-                _rasterPolygonImageSegment(ctx, yi[0], yi[1], false, needAA);
-            }
+            _rasterPolygonImageSegment(ctx, yi[0], yi[1], compositing, blending, needAA);
             upper = true;
         }
         //Draw lower segment if possibly visible
@@ -520,14 +507,7 @@ static void _rasterPolygonImage(TexmapCtx& ctx, Polygon& polygon, bool needAA)
             ctx.ua = u[1] + dy * ctx.dudya + (off_y * ctx.dudya);
             ctx.va = v[1] + dy * ctx.dvdya + (off_y * ctx.dvdya);
 
-            if (compositing) {
-                if (_matting(ctx.surface)) _rasterPolygonImageSegment(ctx, yi[1], yi[2], true, needAA);
-                else _rasterMaskedPolygonImageSegment(ctx, yi[1], yi[2], needAA);
-            } else if (blending) {
-                _rasterBlendingPolygonImageSegment(ctx, yi[1], yi[2], needAA);
-            } else {
-                _rasterPolygonImageSegment(ctx, yi[1], yi[2], false, needAA);
-            }
+            _rasterPolygonImageSegment(ctx, yi[1], yi[2], compositing, blending, needAA);
         }
     }
 }
@@ -567,12 +547,7 @@ bool rasterTexmapPolygon(SwSurface* surface, const SwImage& image, const Matrix&
         needAA = false;
     }
 
-    float ys = FLT_MAX, ye = -1.0f;
-    for (int i = 0; i < 4; i++) {
-        vertices[i].pt *= mapping;
-        if (vertices[i].pt.y < ys) ys = vertices[i].pt.y;
-        if (vertices[i].pt.y > ye) ye = vertices[i].pt.y;
-    }
+    for (int i = 0; i < 4; i++) vertices[i].pt *= mapping;
 
     tvg::Polygon polygon;
 
