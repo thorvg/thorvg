@@ -87,7 +87,7 @@ private:
     WGPUTextureView getDepthStencilView(WgContext& context, uint32_t width, uint32_t height, uint32_t sampleCount);
     void requestQuad(WgMesh& mesh, const WgRenderTargetState& src, const WgRenderTargetState& dst, const WgRenderTargetState* mask = nullptr);
     void copyEffectTexture(WgContext& context, WgRenderTarget* dst, const WgRenderTargetState& src, bool clear = false);
-    WgResolveTarget& getBackdropTarget(WgContext& context, uint32_t width, uint32_t height);
+    WgResolveTarget& getBackdropTarget(WgContext& context, uint32_t width, uint32_t height, bool allowTemp = true);
     WGPUBindGroup prepareBackdrop(WgContext& context, BlendMethod method);
 
     // base meshes draw
@@ -158,6 +158,7 @@ public:
     void blit(WgContext& context, WGPUCommandEncoder encoder, WgRenderTarget* src, WGPUTextureView dstView, bool premultiplied, bool clearBuffer);
 
     // effects
+    void feather(WgContext& context, const WgRenderTargetState& targetState, const RenderEffectFeather* feather);
     bool gaussianBlur(WgContext& context, const WgRenderTargetState& targetState, const RenderEffectGaussianBlur* blur, WgMesh& mesh);
     bool dropShadow(WgContext& context, const WgRenderTargetState& targetState, const RenderEffectDropShadow* shadow, WgMesh& mesh);
     bool fillEffect(WgContext& context, const WgRenderTargetState& targetState, const RenderEffectFill* fill, WgMesh& mesh);
