@@ -615,7 +615,7 @@ Interested in partnering with ThorVG? We welcome opportunities for commercial in
 <br />
 
 ## Sponsors
-We sincerely thank the organizations that have supported ThorVG throughout its journey. Their generous contributions have played an important role in shaping ThorVG into a high-performance, accessible graphics engine built for real-world production.
+We sincerely thank all organizations that have supported ThorVG throughout its journey. Their generous contributions have played an important role in shaping ThorVG into a high-performance, accessible graphics engine built for real-world production.
 <br/>
 <br/>
 <p align="center">
@@ -629,6 +629,7 @@ ThorVG is committed to remaining open, accessible, and community-driven. Sponsor
 
 * [GitHub Sponsors](https://github.com/sponsors/thorvg)
 * [Open Collective](https://opencollective.com/thorvg)
+* [Contact us](https://www.thorvg.org/contact-us)
 
 <br />
 
