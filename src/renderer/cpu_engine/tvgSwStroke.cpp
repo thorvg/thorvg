@@ -261,7 +261,7 @@ static void _outside(SwStroke& stroke, int32_t side, float length)
     }
 }
 
-static void _inside(SwStroke& stroke, int32_t side, float length)
+static void _inside(SwStroke& stroke, int32_t side, float length, float reach)
 {
     auto border = stroke.borders[side];
     auto theta = remainderf(stroke.angleOut - stroke.angleIn, MATH_2PI) * 0.5f;
@@ -283,6 +283,10 @@ static void _inside(SwStroke& stroke, int32_t side, float length)
         _rotate(delta, stroke.angleOut + rotate);
         delta += stroke.center;
         border->movable = false;
+        // pass through the corner if a segment is too short to cover it, otherwise a hole is left
+        auto shortest = std::min(stroke.reach, reach);
+        auto uncovered = 0.0f < shortest && shortest < stroke.width * fabsf(std::sin(theta * 2.0f));
+        if (uncovered && !_tiny(border->pts.last() - delta) && !_tiny(stroke.center - delta)) _borderLineTo(border, stroke.center, false);
     } else {
         //compute median angle
         auto phi = stroke.angleIn + theta;
@@ -294,7 +298,7 @@ static void _inside(SwStroke& stroke, int32_t side, float length)
     _borderLineTo(border, delta, false);
 }
 
-static void _processCorner(SwStroke& stroke, float length)
+static void _processCorner(SwStroke& stroke, float length, float reach)
 {
     auto turn = remainderf(stroke.angleOut - stroke.angleIn, MATH_2PI);
 
@@ -304,11 +308,11 @@ static void _processCorner(SwStroke& stroke, float length)
     // when we turn to the right, the inside side is 0 otherwise, the inside is 1
     auto inside = (turn < 0.0f) ? 1 : 0;
 
-    _inside(stroke, inside, length);
+    _inside(stroke, inside, length, reach);
     _outside(stroke, 1 - inside, length);
 }
 
-static void _firstSubPath(SwStroke& stroke, float startAngle, float length)
+static void _firstSubPath(SwStroke& stroke, float startAngle, float length, float reach)
 {
     auto delta = Point{stroke.width, 0.0f};
     _rotate(delta, startAngle + MATH_PI2);
@@ -321,6 +325,7 @@ static void _firstSubPath(SwStroke& stroke, float startAngle, float length)
     stroke.subPathAngle = startAngle;
     stroke.firstPt = false;
     stroke.subPathLength = length;
+    stroke.reach = stroke.subPathReach = reach;
 }
 
 static void _lineTo(SwStroke& stroke, const Point& to)
@@ -330,7 +335,7 @@ static void _lineTo(SwStroke& stroke, const Point& to)
     //a zero-length lineto is a no-op
     if (tvg::zero(delta)) {
         //round and square caps are expected to be drawn as a dot even for zero-length lines
-        if (stroke.firstPt && stroke.cap != StrokeCap::Butt) _firstSubPath(stroke, 0.0f, 0.0f);
+        if (stroke.firstPt && stroke.cap != StrokeCap::Butt) _firstSubPath(stroke, 0.0f, 0.0f, 0.0f);
         return;
     }
 
@@ -344,11 +349,11 @@ static void _lineTo(SwStroke& stroke, const Point& to)
     if (stroke.firstPt) {
         /* This is the first segment of a subpath. We need to add a point to each border
         at their respective starting point locations. */
-        _firstSubPath(stroke, angle, length);
+        _firstSubPath(stroke, angle, length, length);
     } else {
         //process the current corner
         stroke.angleOut = angle;
-        _processCorner(stroke, length);
+        _processCorner(stroke, length, length);
     }
 
     //now add a line segment to both the inside and outside paths
@@ -361,7 +366,7 @@ static void _lineTo(SwStroke& stroke, const Point& to)
 
     stroke.angleIn = angle;
     stroke.center = to;
-    stroke.length = length;
+    stroke.length = stroke.reach = length;
 }
 
 static int _cubicAngle(const Point* base, float& angleIn, float& angleMid, float& angleOut)
@@ -463,19 +468,21 @@ static void _cubicTo(SwStroke& stroke, const Point& ctrl1, const Point& ctrl2, c
         if (valid < 0 && arc == bezStack) {
             stroke.center = to;
             //round and square caps are expected to be drawn as a dot even for zero-length lines
-            if (stroke.firstPt && stroke.cap != StrokeCap::Butt) _firstSubPath(stroke, 0.0f, 0.0f);
+            if (stroke.firstPt && stroke.cap != StrokeCap::Butt) _firstSubPath(stroke, 0.0f, 0.0f, 0.0f);
             return;
         }
 
         //small size
+        auto reach = tvg::length(arc[0] - arc[3]);
+
         if (firstArc) {
             firstArc = false;
             //process corner if necessary
             if (stroke.firstPt) {
-                _firstSubPath(stroke, angleIn, 0.0f);
+                _firstSubPath(stroke, angleIn, 0.0f, reach);
             } else {
                 stroke.angleOut = angleIn;
-                _processCorner(stroke, 0.0f);
+                _processCorner(stroke, 0.0f, reach);
             }
         } else if (fabsf(remainderf(angleIn - stroke.angleIn, MATH_2PI)) > (MATH_PI / 8) / 4) {
             //if the deviation from one arc to the next is too great add a round corner
@@ -483,7 +490,7 @@ static void _cubicTo(SwStroke& stroke, const Point& ctrl1, const Point& ctrl2, c
             stroke.angleOut = angleIn;
             stroke.join = StrokeJoin::Round;
 
-            _processCorner(stroke, 0.0f);
+            _processCorner(stroke, 0.0f, reach);
 
             stroke.join = join;  // reinstate line join style
         }
@@ -495,12 +502,6 @@ static void _cubicTo(SwStroke& stroke, const Point& ctrl1, const Point& ctrl2, c
         auto phi2 = _mean(angleMid, angleOut);
         auto length1 = stroke.width / std::cos(theta1);
         auto length2 = stroke.width / std::cos(theta2);
-        auto alpha0 = 0.0f;
-
-        //compute direction of original arc
-        if (stroke.handleWideStrokes) {
-            alpha0 = tvg::atan(arc[0] - arc[3]);
-        }
 
         for (int side = 0; side < 2; ++side) {
             auto border = stroke.borders[side];
@@ -519,41 +520,11 @@ static void _cubicTo(SwStroke& stroke, const Point& ctrl1, const Point& ctrl2, c
             _rotate(end, angleOut + rotate);
             end += arc[0];
 
-            if (stroke.handleWideStrokes) {
-                // determine whether the border radius is greater than the radius of curvature of the original arc
-                auto start = border->pts.last();
-                auto alpha1 = tvg::atan(end - start);
-
-                //is the direction of the border arc opposite to that of the original arc?
-                if (fabsf(remainderf(alpha1 - alpha0, MATH_2PI)) > MATH_PI2) {
-                    //use the sine rule to find the intersection point
-                    auto beta = tvg::atan(arc[3] - start);
-                    auto gamma = tvg::atan(arc[0] - end);
-                    auto bvec = end - start;
-                    auto blen = tvg::length(bvec);
-                    auto sinA = fabsf(std::sin(alpha1 - gamma));
-                    auto sinB = fabsf(std::sin(beta - gamma));
-                    auto alen = (blen * sinA) / sinB;
-
-                    auto delta = Point{alen, 0.0f};
-                    _rotate(delta, beta);
-                    delta += start;
-
-                    //circumnavigate the negative sector backwards
-                    border->movable = false;
-                    _borderLineTo(border, delta, false);
-                    _borderLineTo(border, end, false);
-                    _borderCubicTo(border, c2, c1, start);
-
-                    //and then move to the endpoint
-                    _borderLineTo(border, end, false);
-                    continue;
-                }
-            }
             _borderCubicTo(border, c1, c2, end);
         }
         arc -= 3;
         stroke.angleIn = angleOut;
+        stroke.reach = reach;
     }
     stroke.center = to;
 }
@@ -642,16 +613,6 @@ static void _beginSubPath(SwStroke& stroke, const Point& to, bool closed)
     stroke.center = to;
     stroke.closedSubPath = closed;
 
-    /* Determine if we need to check whether the border radius is greater
-       than the radius of curvature of a curve, to handle this case specially.
-       This is only required if bevel joins or butt caps may be created because
-       round & miter joins and round & square caps cover the negative sector
-       created with wide strokes. */
-    if ((stroke.join != StrokeJoin::Round) || (!stroke.closedSubPath && stroke.cap == StrokeCap::Butt))
-        stroke.handleWideStrokes = true;
-    else
-        stroke.handleWideStrokes = false;
-
     stroke.subPathStart = to;
     stroke.angleIn = 0.0f;
 }
@@ -678,8 +639,8 @@ static void _endSubPath(SwStroke& stroke)
         if (!tvg::zero(turn)) {
             int32_t inside = 0;                                  // when we turn to the right, the inside is 0
             if (turn < 0) inside = 1;                            // otherwise, the inside is 1
-            _inside(stroke, inside, stroke.subPathLength);       // inside
-            _outside(stroke, 1 - inside, stroke.subPathLength);  // outside
+            _inside(stroke, inside, stroke.subPathLength, stroke.subPathReach);  // inside
+            _outside(stroke, 1 - inside, stroke.subPathLength);                  // outside
         }
         _borderClose(right, false);
         _borderClose(left, true);
