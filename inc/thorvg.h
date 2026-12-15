@@ -287,7 +287,8 @@ enum struct SceneEffect : uint8_t
     Fill,          ///< Override the scene content color with a given fill information. Param(4) = {color_R(int)[0 - 255], color_G(int)[0 - 255], color_B(int)[0 - 255], opacity(int)[0 - 255]}
     Tint,          ///< Tinting the current scene color with a given black, white color parameters. Param(7) = {black_R(int)[0 - 255], black_G(int)[0 - 255], black_B(int)[0 - 255], white_R(int)[0 - 255], white_G(int)[0 - 255], white_B(int)[0 - 255], intensity(double)[0 - 100]}
     Tritone,       ///< Apply a tritone color effect to the scene using three color parameters for shadows, midtones, and highlights. A blending factor determines the mix between the original color and the tritone colors. Param(9) = {Shadow_R(int)[0 - 255], Shadow_G(int)[0 - 255], Shadow_B(int)[0 - 255], Midtone_R(int)[0 - 255], Midtone_G(int)[0 - 255], Midtone_B(int)[0 - 255], Highlight_R(int)[0 - 255], Highlight_G(int)[0 - 255], Highlight_B(int)[0 - 255], Blend(int)[0 - 255]}
-    MotionBlur     ///< Apply a centered linear motion blur. Param(3) = {distance(double)[>= 0, scene-local units], angle(double)[degrees, clockwise from the positive X axis], quality(int)[0 - 100]} @since 1.2
+    MotionBlur,    ///< Apply a centered linear motion blur. Param(3) = {distance(double)[>= 0, scene-local units], angle(double)[degrees, clockwise from the positive X axis], quality(int)[0 - 100]} @since 1.2
+    Feather        ///< Soften the composited alpha boundary on OpenGL and WebGPU. Param(1-2) = {outer(double)[>= 0], inner(double)[>= 0, default: 0]} @note Experimental API
 };
 
 /**
@@ -2027,6 +2028,34 @@ struct TVG_API Scene : Paint
      * @since 1.0
      */
     Result add(SceneEffect effect, ...) noexcept;
+
+    /**
+     * @brief Feathers the combined silhouette of the scene on OpenGL and WebGPU.
+     *
+     * The effect operates on the output of all preceding effects in the scene.
+     * Opacity fades smoothly from the inner limit to zero at the outer limit.
+     * An outward feather preserves opaque pixels, including thin strokes. An inward
+     * feather stays inside the silhouette. Equal widths center the fade on the edge.
+     * For example, `add(SceneEffect::Feather, 12)` extends the edge by 12 units
+     * and `add(SceneEffect::Feather, 6, 6)` splits the same width evenly.
+     *
+     * @param[in] effect Must be @c SceneEffect::Feather.
+     * @param[in] outer Distance outside the silhouette in scene-local units.
+     * @param[in] inner Distance inside the silhouette in scene-local units.
+     *
+     * @retval Result::InvalidArguments The effect is unsupported by this overload or a width
+     *         is negative, non-finite or outside the range of a float.
+     * @retval Result::NonSupport A nonzero feather was requested in a build without GPU support.
+     *
+     * @note Each width is multiplied by the larger of the two transformed axis lengths
+     *       and limited to 255 pixels. Two zero widths have no effect. Software canvases
+     *       skip this effect.
+     * @note Nonzero alpha defines the silhouette. New coverage takes its color from
+     *       nearby pixels. Wide outward fades use a reduced sampling grid. The edge
+     *       of the viewport does not itself create a feathered boundary.
+     * @note Experimental API
+     */
+    Result add(SceneEffect effect, double outer, double inner = 0.0) noexcept;
 
     /**
      * @brief Creates a new Scene object.
