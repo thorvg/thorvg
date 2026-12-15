@@ -105,7 +105,7 @@ enum struct Result
     FailedAllocation,      ///< The value returned in case of unsuccessful memory allocation.
     MemoryCorruption,      ///< The value returned in the event of bad memory handling - e.g. failing in pointer releasing or casting
     NonSupport,            ///< The value returned in case of choosing unsupported engine features(options).
-    SystemError,           ///< The value returned when an underlying system operation fails. @note Experimental API
+    SystemError,           ///< The value returned when an underlying system operation fails. @since 1.2
     Unknown = 255          ///< The value returned in all other cases.
 };
 
@@ -144,7 +144,7 @@ enum struct EngineOption : uint8_t
     None = 0,                    /**< No engine options are enabled. This may be used to explicitly disable all optional behaviors. */
     Default = 1 << 0,            /**< Uses the default rendering mode. */
     SmartRender = 1 << 1,        /**< Enables automatic partial (smart) rendering optimizations. */
-    Aliased = 1 << 2             /**< Disables anti-aliased rendering. @note Experimental API */
+    Aliased = 1 << 2             /**< Disables anti-aliased rendering. @since 1.2 */
 };
 
 
@@ -287,7 +287,7 @@ enum struct SceneEffect : uint8_t
     Fill,          ///< Override the scene content color with a given fill information. Param(4) = {color_R(int)[0 - 255], color_G(int)[0 - 255], color_B(int)[0 - 255], opacity(int)[0 - 255]}
     Tint,          ///< Tinting the current scene color with a given black, white color parameters. Param(7) = {black_R(int)[0 - 255], black_G(int)[0 - 255], black_B(int)[0 - 255], white_R(int)[0 - 255], white_G(int)[0 - 255], white_B(int)[0 - 255], intensity(double)[0 - 100]}
     Tritone,       ///< Apply a tritone color effect to the scene using three color parameters for shadows, midtones, and highlights. A blending factor determines the mix between the original color and the tritone colors. Param(9) = {Shadow_R(int)[0 - 255], Shadow_G(int)[0 - 255], Shadow_B(int)[0 - 255], Midtone_R(int)[0 - 255], Midtone_G(int)[0 - 255], Midtone_B(int)[0 - 255], Highlight_R(int)[0 - 255], Highlight_G(int)[0 - 255], Highlight_B(int)[0 - 255], Blend(int)[0 - 255]}
-    MotionBlur     ///< Apply a centered linear motion blur. Param(3) = {distance(double)[>= 0, scene-local units], angle(double)[degrees, clockwise from the positive X axis], quality(int)[0 - 100]} @note Experimental API
+    MotionBlur     ///< Apply a centered linear motion blur. Param(3) = {distance(double)[>= 0, scene-local units], angle(double)[degrees, clockwise from the positive X axis], quality(int)[0 - 100]} @since 1.2
 };
 
 /**
@@ -613,32 +613,9 @@ struct TVG_API Paint
     Result bounds(float* x, float* y, float* w, float* h) noexcept;
 
     /**
-     * @brief Checks whether a given region intersects the filled area of the paint.
-     *
-     * This function determines whether the specified rectangular region—defined by (`x`, `y`, `w`, `h`)—
-     * intersects the geometric fill region of the paint object.
-     *
-     * This is useful for hit-testing purposes, such as detecting whether a user interaction (e.g., touch or click)
-     * occurs within a painted region.
-     *
-     * The paint must be updated in a Canvas beforehand—typically after the Canvas has been
-     * drawn and synchronized.
-     *
-     * @param[in] x The x-coordinate of the top-left corner of the test region.
-     * @param[in] y The y-coordinate of the top-left corner of the test region.
-     * @param[in] w The width of the region to test. Must be greater than 0; defaults to 1.
-     * @param[in] h The height of the region to test. Must be greater than 0; defaults to 1.
-     *
-     * @return @c true if any part of the region intersects the filled area; otherwise, @c false.
-     *
-     * @note To test a single point, set the region size to w = 1, h = 1.
-     * @note For efficiency, an AABB (axis-aligned bounding box) test is performed internally before precise hit detection.
-     * @note This test does not take into account the results of blending or masking.
-     * @note This test does take into account hidden paints as well.
-     * @see Paint::visible() const
-     * @since 1.0
+     * @deprecated Use Paint::intersects(int32_t, int32_t, int32_t, int32_t, bool)
      */
-    bool intersects(int32_t x, int32_t y, int32_t w = 1, int32_t h = 1) noexcept;
+    TVG_DEPRECATED bool intersects(int32_t x, int32_t y, int32_t w = 1, int32_t h = 1) noexcept;
 
     /**
      * @brief Checks whether a given region intersects the filled area of the paint.
@@ -665,7 +642,7 @@ struct TVG_API Paint
      *
      * @see Paint::visible(bool on)
      *
-     * @since Experimental API
+     * @since 1.2
      */
     bool intersects(int32_t x, int32_t y, int32_t w, int32_t h, bool visibleOnly) noexcept;
 
@@ -793,7 +770,7 @@ struct TVG_API Paint
      *
      * ThorVG does not interpret or manage the lifetime of this data.
      *
-     * @note Experimental API
+     * @since 1.2
      */
     void* data = nullptr;
 
@@ -1243,7 +1220,7 @@ struct TVG_API RadialGradient : Fill
  * @warning This class is not designed for inheritance.
  *
  * @note FillSpread options are ignored because the gradient always sweeps a full turn.
- * @note Experimental API
+ * @since 1.2
  */
 struct TVG_API ConicGradient : Fill
 {
@@ -1832,24 +1809,7 @@ struct TVG_API Picture : Paint
     Result origin(float* x, float* y) const noexcept;
 
     /**
-     * @brief Loads raw image data in a specific format from a memory block of the given size.
-     *
-     * ThorVG efficiently caches the loaded data, using the provided @p data address as a key
-     * when @p copy is set to @c false. This allows ThorVG to avoid redundant operations
-     * by reusing the previously loaded picture data for the same sharable @p data,
-     * rather than duplicating the load process.
-     *
-     * @param[in] data A pointer to the memory block where the raw image data is stored.
-     * @param[in] w The width of the image in pixels.
-     * @param[in] h The height of the image in pixels.
-     * @param[in] cs Specifies how the 32-bit color values should be interpreted.
-     * @param[in] copy If @c true, the data is copied into the engine's local buffer. If @c false, the data is not copied.
-     *
-     * @note If the memory data pointed to by @p data is modified, calling this API will re-upload the updated content to the canvas.
-     * @note @c ColorSpace::XBGR8888 and @c ColorSpace::XRGB8888 overwrite fully covered pixels without alpha blending.
-     *
      * @deprecated Use Picture::load(const uint32_t*, uint32_t, uint32_t, uint32_t, ColorSpace, bool)
-     * @since 0.9
      */
     TVG_DEPRECATED Result load(const uint32_t* data, uint32_t w, uint32_t h, ColorSpace cs, bool copy = false) noexcept;
 
@@ -1892,7 +1852,7 @@ struct TVG_API Picture : Paint
      * @note For fonts, if neither the callback nor internal resolution succeeds, ThorVG attempts to use an available font.
      * @note To unset the resolver before loading, pass @c nullptr as the @p func parameter.
      *
-     * @note Experimental API
+     * @since 1.2
      */
     Result resolver(std::function<bool(Paint* paint, const char* src, void* data)> func, void* data, bool fallback = true) noexcept;
 

@@ -114,7 +114,7 @@ typedef enum
     TVG_RESULT_FAILED_ALLOCATION,      ///< The value returned in case of unsuccessful memory allocation.
     TVG_RESULT_MEMORY_CORRUPTION,      ///< The value returned in the event of bad memory handling - e.g. failing in pointer releasing or casting
     TVG_RESULT_NOT_SUPPORTED,          ///< The value returned in case of choosing unsupported engine features(options).
-    TVG_RESULT_SYSTEM_ERROR,           ///< The value returned when an underlying system operation fails. @note Experimental API
+    TVG_RESULT_SYSTEM_ERROR,           ///< The value returned when an underlying system operation fails. @since 1.2
     TVG_RESULT_UNKNOWN = 255           ///< The value returned in all other cases.
 } Tvg_Result;
 
@@ -191,7 +191,7 @@ typedef enum
     TVG_ENGINE_OPTION_NONE = 0,                      /**< No engine options are enabled. This may be used to explicitly disable all optional behaviors. */
     TVG_ENGINE_OPTION_DEFAULT = 1 << 0,              /**< Uses the default rendering mode. */
     TVG_ENGINE_OPTION_SMART_RENDER = 1 << 1,         /**< Enables automatic partial (smart) rendering optimizations. */
-    TVG_ENGINE_OPTION_ALIASED = 1 << 2               /**< Disables anti-aliased rendering from the default rendering mode. @note Experimental API */
+    TVG_ENGINE_OPTION_ALIASED = 1 << 2               /**< Disables anti-aliased rendering from the default rendering mode. @since 1.2 */
 } Tvg_Engine_Option;
 
 /**
@@ -438,7 +438,7 @@ typedef struct
  *
  * @see tvg_picture_set_asset_resolver()
  *
- * @note Experimental API
+ * @since 1.2
  */
 typedef bool (*Tvg_Picture_Asset_Resolver)(Tvg_Paint paint, const char* src, void* data);
 
@@ -1069,7 +1069,7 @@ TVG_API Tvg_Result tvg_paint_set_id(Tvg_Paint paint, uint32_t id);
  *
  * @see tvg_paint_set_data()
  *
- * @note Experimental API
+ * @since 1.2
  */
 TVG_API void* tvg_paint_get_data(const Tvg_Paint paint);
 
@@ -1083,7 +1083,7 @@ TVG_API void* tvg_paint_get_data(const Tvg_Paint paint);
  *
  * @see tvg_paint_get_data()
  *
- * @note Experimental API
+ * @since 1.2
  */
 TVG_API Tvg_Result tvg_paint_set_data(Tvg_Paint paint, void* data);
 
@@ -1183,33 +1183,9 @@ TVG_API Tvg_Result tvg_paint_get_opacity(const Tvg_Paint paint, uint8_t* opacity
 TVG_API Tvg_Paint tvg_paint_duplicate(Tvg_Paint paint);
 
 /**
- * @brief Checks whether a given region intersects the filled area of the paint.
- *
- * This function determines whether the specified rectangular region—defined by (`x`, `y`, `w`, `h`)—
- * intersects the geometric fill region of the paint object.
- *
- * This is useful for hit-testing purposes, such as detecting whether a user interaction (e.g., touch or click)
- * occurs within a painted region.
- *
- * The paint must be updated in a Canvas beforehand—typically after the Canvas has been
- * drawn and synchronized.
- *
- * @param[in] paint The paint object to be tested.
- * @param[in] x The x-coordinate of the top-left corner of the test region.
- * @param[in] y The y-coordinate of the top-left corner of the test region.
- * @param[in] w The width of the region to test. Must be greater than 0.
- * @param[in] h The height of the region to test. Must be greater than 0.
- *
- * @return @c true if any part of the region intersects the filled area; otherwise, @c false.
- *
- * @note To test a single point, set the region size to w = 1, h = 1.
- * @note For efficiency, an AABB (axis-aligned bounding box) test is performed internally before precise hit detection.
- * @note This test does not take into account the results of blending or masking.
- * @note This test does take into account hidden paints as well.
- * @see tvg_paint_set_visible()
- * @since 1.0
+ * @deprecated Use tvg_paint_intersects_region()
  */
-TVG_API bool tvg_paint_intersects(Tvg_Paint paint, int32_t x, int32_t y, int32_t w, int32_t h);
+TVG_API TVG_DEPRECATED bool tvg_paint_intersects(Tvg_Paint paint, int32_t x, int32_t y, int32_t w, int32_t h);
 
 /**
  * @brief Checks whether a given region intersects the filled area of the paint.
@@ -1236,7 +1212,7 @@ TVG_API bool tvg_paint_intersects(Tvg_Paint paint, int32_t x, int32_t y, int32_t
  * @note This test does not take into account the results of blending or masking.
  *
  * @see tvg_paint_set_visible()
- * @since Experimental API
+ * @since 1.2
  */
 TVG_API bool tvg_paint_intersects_region(Tvg_Paint paint, int32_t x, int32_t y, int32_t w, int32_t h, bool visibleOnly);
 
@@ -1866,7 +1842,7 @@ TVG_API Tvg_Gradient tvg_radial_gradient_new(void);
  *
  * @return A new conic gradient object.
  *
- * @note Experimental API
+ * @since 1.2
  */
 TVG_API Tvg_Gradient tvg_conic_gradient_new(void);
 
@@ -1961,7 +1937,7 @@ TVG_API Tvg_Result tvg_radial_gradient_get(Tvg_Gradient grad, float* cx, float* 
  * @param[in] angle The initial angle in degrees, measured clockwise from the 3 o'clock direction (positive x-axis).
  *
  * @note FillSpread options are ignored because the gradient always sweeps a full turn.
- * @note Experimental API
+ * @since 1.2
  *
  * @see tvg_conic_gradient_get()
  *
@@ -1976,7 +1952,7 @@ TVG_API Tvg_Result tvg_conic_gradient_set(Tvg_Gradient grad, float cx, float cy,
  * @param[out] cy The vertical coordinate of the center of the gradient.
  * @param[out] angle The initial angle in degrees.
  *
- * @note Experimental API
+ * @since 1.2
  * 
  * @see tvg_conic_gradient_set()
  *
@@ -2117,27 +2093,9 @@ TVG_API Tvg_Paint tvg_picture_new(void);
 TVG_API Tvg_Result tvg_picture_load(Tvg_Paint picture, const char* path);
 
 /**
- * @brief Loads raw image data in a specific format from a memory block of the given size.
- *
- * ThorVG efficiently caches the loaded data, using the provided @p data address as a key
- * when @p copy is set to @c false. This allows ThorVG to avoid redundant operations
- * by reusing the previously loaded picture data for the same sharable @p data,
- * rather than duplicating the load process.
- *
- * @param[in] picture The picture object.
- * @param[in] data The memory block where the raw image data is stored.
- * @param[in] w The width of the image in pixels.
- * @param[in] h The height of the image in pixels.
- * @param[in] cs Specifies how the 32-bit color values should be interpreted (read/write).
- * @param[in] copy If @c true, the data is copied into the engine's local buffer. If @c false, the data is not copied.
- *
- * @retval TVG_RESULT_INVALID_ARGUMENT No data are provided or the @p w or @p h value is zero or less.
- *
- * @note @c TVG_COLORSPACE_XBGR8888 and @c TVG_COLORSPACE_XRGB8888 overwrite fully covered pixels without alpha blending.
- *
- * @since 0.9
+ * @deprecated Use tvg_picture_load_pixels()
  */
-TVG_API Tvg_Result tvg_picture_load_raw(Tvg_Paint picture, const uint32_t *data, uint32_t w, uint32_t h, Tvg_Colorspace cs, bool copy);
+TVG_API TVG_DEPRECATED Tvg_Result tvg_picture_load_raw(Tvg_Paint picture, const uint32_t *data, uint32_t w, uint32_t h, Tvg_Colorspace cs, bool copy);
 
 /**
  * @brief Loads raw image data from memory.
@@ -2203,7 +2161,7 @@ TVG_API Tvg_Result tvg_picture_load_data(Tvg_Paint picture, const char *data, ui
  *       Font names are prefixed with "name:" (e.g., "name:FreeSans-Medium") to distinguish them from paths.
  * @note For fonts, if neither the callback nor internal resolution succeeds, ThorVG attempts to use an available font.
  * @note To unset the resolver before loading, pass @c nullptr as the @p resolver parameter.
- * @note Experimental API
+ * @since 1.2
  *
  * @see Tvg_Picture_Asset_Resolver
  */
@@ -2466,7 +2424,7 @@ TVG_API Tvg_Result tvg_scene_add_effect_gaussian_blur(Tvg_Paint scene, double si
  * @param[in] angle Angle in degrees, clockwise from the positive X axis. The scene transform applies to the blur vector.
  * @param[in] quality Visual quality level [0 - 100].
  *
- * @note Experimental API
+ * @since 1.2
  */
 TVG_API Tvg_Result tvg_scene_add_effect_motion_blur(Tvg_Paint scene, double distance, double angle, int quality);
 
@@ -3378,21 +3336,9 @@ TVG_API TVG_DEPRECATED Tvg_Result tvg_lottie_animation_get_marker(Tvg_Animation 
 TVG_API Tvg_Result tvg_lottie_animation_get_marker_info(Tvg_Animation animation, uint32_t idx, const char** name, float* begin, float* end);
 
 /**
- * @brief Interpolates between two frames over a specified duration.
- *
- * This method performs tweening, a process of generating intermediate frame
- * between @p from and @p to based on the given @p progress.
- *
- * @param[in] animation The Lottie animation object.
- * @param[in] from The start frame number of the interpolation.
- * @param[in] to The end frame number of the interpolation.
- * @param[in] progress The current progress of the interpolation (range: 0.0 to 1.0).
- *
- * @retval TVG_RESULT_INSUFFICIENT_CONDITION In case the animation is not loaded.
- *
- * @since 1.0
+ * @deprecated Use tvg_lottie_animation_tween_to(), tvg_lottie_animation_tween_go()
  */
-TVG_API Tvg_Result tvg_lottie_animation_tween(Tvg_Animation animation, float from, float to, float progress);
+TVG_DEPRECATED TVG_API Tvg_Result tvg_lottie_animation_tween(Tvg_Animation animation, float from, float to, float progress);
 
 /**
  * @brief Sets the target frame for dynamic tweening.
@@ -3409,7 +3355,7 @@ TVG_API Tvg_Result tvg_lottie_animation_tween(Tvg_Animation animation, float fro
  *       or @ref tvg_lottie_animation_tween() is called.
  *
  * @see tvg_lottie_animation_tween_go()
- * @note Experimental API
+ * @since 1.2
  */
 TVG_API Tvg_Result tvg_lottie_animation_tween_to(Tvg_Animation animation, float to);
 
@@ -3426,7 +3372,7 @@ TVG_API Tvg_Result tvg_lottie_animation_tween_to(Tvg_Animation animation, float 
  * @retval TVG_RESULT_INSUFFICIENT_CONDITION If @ref tvg_lottie_animation_tween_to() has not been called.
  *
  * @see tvg_lottie_animation_tween_to()
- * @note Experimental API
+ * @since 1.2
  */
 TVG_API Tvg_Result tvg_lottie_animation_tween_go(Tvg_Animation animation, float progress);
 
@@ -3453,7 +3399,7 @@ TVG_API Tvg_Result tvg_lottie_animation_set_quality(Tvg_Animation animation, uin
  *
  * @return @c true if expression support is enabled in this build, otherwise @c false.
  *
- * @note Experimental API
+ * @since 1.2
  */
 TVG_API bool tvg_lottie_animation_expressions_supported(void);
 
@@ -3518,7 +3464,7 @@ typedef void (*Tvg_Audio_Resolver)(const Tvg_Audio_Info* info, void* data);
  * @retval TVG_RESULT_INSUFFICIENT_CONDITION The animation has not been loaded.
  *
  * @note To disable audio notifications, pass @c nullptr as @p resolver.
- * @note Experimental API.
+ * @note Experimental API
  *
  * @see Tvg_Audio_Resolver
  */

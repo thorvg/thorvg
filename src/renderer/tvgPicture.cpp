@@ -50,7 +50,7 @@ Result Picture::load(const char* data, uint32_t size, const char* mimeType, cons
     return to<PictureImpl>(this)->load(data, size, mimeType, rpath, copy ? Ownership::Copy : Ownership::Borrow);
 }
 
-Result Picture::load(const uint32_t* data, uint32_t w, uint32_t h, ColorSpace cs, bool copy) noexcept
+TVG_DEPRECATED Result Picture::load(const uint32_t* data, uint32_t w, uint32_t h, ColorSpace cs, bool copy) noexcept
 {
     return to<PictureImpl>(this)->load(data, w, w, h, cs, copy ? Ownership::Copy : Ownership::Borrow);
 }
