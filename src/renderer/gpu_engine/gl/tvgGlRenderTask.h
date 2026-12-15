@@ -263,6 +263,21 @@ struct GlGaussianBlurTask : GlRenderTask
     GlRenderTarget* dstCopyFbo1;
 };
 
+struct GlFeatherTask : GlRenderTask
+{
+    GlFeatherTask(GlProgram* horz, GlProgram* program, GlRenderTarget* dst, GlRenderTarget* scratch) :
+        GlRenderTask(program), horizontal(horz), vertical(program), dst(dst), scratch(scratch) {}
+
+    void run(GlStateCache& state) override;
+
+    GlRenderTask horizontal;
+    GlRenderTask vertical;
+    GlRenderTarget* coarse = nullptr;
+    GlRenderTarget* secondary = nullptr;
+    GlRenderTarget* dst;
+    GlRenderTarget* scratch;
+};
+
 struct GlEffectDropShadowTask : GlRenderTask
 {
     GlEffectDropShadowTask(GlProgram* program, GlRenderTarget* dstFbo, GlRenderTarget* dstCopyFbo0, GlRenderTarget* dstCopyFbo1) :

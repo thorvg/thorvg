@@ -530,6 +530,43 @@ void GlGaussianBlurTask::run(GlStateCache& state)
 }
 
 /************************************************************************/
+/* GlFeatherTask Class Implementation                                   */
+/************************************************************************/
+
+void GlFeatherTask::run(GlStateCache& state)
+{
+    // Keep the resolved scene intact until the final pass writes back to the multisample target.
+    auto w = viewport.sw();
+    auto h = viewport.sh();
+    state.viewport(0, 0, w, h);
+    state.scissor(0, 0, w, h);
+    state.bindFramebuffer(GL_READ_FRAMEBUFFER, dst->fbo);
+    state.bindFramebuffer(GL_DRAW_FRAMEBUFFER, dst->resolvedFbo);
+    GL_CHECK(glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST));
+
+    state.disable(GL_BLEND);
+    state.depthFunc(GL_ALWAYS);
+    state.bindFramebuffer(GL_FRAMEBUFFER, scratch->resolvedFbo);
+    state.viewport(0, 0, horizontal.viewport.sw(), horizontal.viewport.sh());
+    const GLenum attachments[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    GL_CHECK(glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, secondary->colorTex, 0));
+    GL_CHECK(glDrawBuffers(2, attachments));
+    horizontal.run(state);
+    GL_CHECK(glDrawBuffers(1, attachments));
+    GL_CHECK(glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, 0, 0));
+    if (coarse) {
+        state.bindFramebuffer(GL_FRAMEBUFFER, coarse->resolvedFbo);
+        state.viewport(0, 0, vertical.viewport.sw(), vertical.viewport.sh());
+        vertical.run(state);
+        state.viewport(0, 0, w, h);
+    }
+    state.bindFramebuffer(GL_FRAMEBUFFER, dst->fbo);
+    GlRenderTask::run(state);
+    state.depthFunc(GL_GREATER);
+    state.enable(GL_BLEND);
+}
+
+/************************************************************************/
 /* GlEffectDropShadowTask Class Implementation                          */
 /************************************************************************/
 
