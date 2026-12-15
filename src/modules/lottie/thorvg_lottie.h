@@ -76,22 +76,9 @@ struct TVG_API LottieAnimation final : Animation
     Result segment(const char* marker) noexcept;
 
     /**
-     * @brief Interpolates between two frames over a specified duration.
-     *
-     * This method performs tweening, a process of generating intermediate frame
-     * between @p from and @p to based on the given @p progress.
-     *
-     * @param[in] from The start frame number of the interpolation.
-     * @param[in] to The end frame number of the interpolation.
-     * @param[in] progress The current progress of the interpolation (range: 0.0 to 1.0).
-     *
-     * @retval Result::InsufficientCondition In case the animation is not loaded.
-     *
-     * @see tweenTo(float)
-     *
-     * @since 1.0
+     * @deprecated Use tween(float), tweenTo(float)
      */
-    Result tween(float from, float to, float progress) noexcept;
+    TVG_DEPRECATED Result tween(float from, float to, float progress) noexcept;
 
     /**
      * @brief Sets the target frame for dynamic tweening.
@@ -107,7 +94,7 @@ struct TVG_API LottieAnimation final : Animation
      *       or @ref LottieAnimation::tween(float,float,float) is called.
      *
      * @see tween(float)
-     * @note Experimental API
+     * @since 1.2
      */
     Result tweenTo(float to) noexcept;
 
@@ -123,7 +110,7 @@ struct TVG_API LottieAnimation final : Animation
      * @retval Result::InsufficientCondition If @ref tweenTo() has not been called.
      *
      * @see tweenTo()
-     * @note Experimental API
+     * @since 1.2
      */
     Result tween(float progress) noexcept;
 
@@ -282,7 +269,7 @@ struct TVG_API LottieAnimation final : Animation
      *
      * @return @c true if expression support is enabled in this build, otherwise @c false.
      *
-     * @note Experimental API
+     * @since 1.2
      */
     static bool expressions() noexcept;
 

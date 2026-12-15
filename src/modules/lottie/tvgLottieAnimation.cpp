@@ -80,8 +80,7 @@ Result LottieAnimation::segment(const char* marker) noexcept
     return Animation::segment(begin, end);
 }
 
-
-Result LottieAnimation::tween(float from, float to, float progress) noexcept
+TVG_DEPRECATED Result LottieAnimation::tween(float from, float to, float progress) noexcept
 {
     FETCH_LOADER(Result::InsufficientCondition);
     if (!loader->tween(from, to, progress)) return Result::InsufficientCondition;
