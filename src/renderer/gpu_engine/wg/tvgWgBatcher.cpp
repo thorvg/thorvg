@@ -46,12 +46,13 @@ void WgBatcher::addShape(WgSceneTask* sceneTask, WgShape* rdata, BlendMethod ble
         GpuBatchRequest req = {{rdata->viewport, 0, GpuBatchKind::Single, blendMethod}, bounds};
         req.ySorted = rdata->viewport.sh() > rdata->viewport.sw();
         auto noStroke = !rdata->stroke.setting.valid || rdata->stroke.mesh.ibuffer.empty();
-        if (blendMethod == BlendMethod::Normal && rdata->shape.setting.valid && noStroke && !mesh.vbuffer.empty() && !mesh.ibuffer.empty()) {
+        if (rdata->shape.setting.valid && noStroke && !mesh.vbuffer.empty() && !mesh.ibuffer.empty()) {
             if (rdata->convex && rdata->shape.setting.fillType == WgRenderSettingsType::Solid) {
                 req.key.kind = GpuBatchKind::Solid;
+                req.selfDisjoint = !gpuNativeBlend(blendMethod);
                 req.vertexCount = mesh.vbuffer.count;
                 req.indexCount = mesh.ibuffer.count;
-            } else if (!rdata->convex && !rdata->bboxMesh.vbuffer.empty() && !rdata->bboxMesh.ibuffer.empty()) {
+            } else if (blendMethod == BlendMethod::Normal && !rdata->convex && !rdata->bboxMesh.vbuffer.empty() && !rdata->bboxMesh.ibuffer.empty()) {
                 req.key.kind = GpuBatchKind::Stencil;
                 req.key.subMode = static_cast<uint8_t>(rdata->fillRule);
                 req.vertexCount = mesh.vbuffer.count + rdata->bboxMesh.vbuffer.count;
@@ -65,6 +66,7 @@ void WgBatcher::addShape(WgSceneTask* sceneTask, WgShape* rdata, BlendMethod ble
             if (match.promoted) {
                 auto oldTask = static_cast<WgPaintTask*>(match.task);
                 batchTask = new WgBatchTask(static_cast<WgShape*>(oldTask->renderPaint), rdata, req.key.kind == GpuBatchKind::Stencil);
+                batchTask->blendMethod = blendMethod;
                 sceneTask->children[match.taskIndex] = batchTask;
                 _replaceTask(renderTaskList, oldTask, batchTask);
                 delete oldTask;

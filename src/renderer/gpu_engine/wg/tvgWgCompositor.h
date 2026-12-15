@@ -74,6 +74,8 @@ private:
     // intermediate render targets
     WgRenderTarget targetTemp0, targetTemp1;
     Array<WgResolveTarget> backdropTargets;
+    WGPUBindGroup activeBackdrop{};
+    GpuBatchBounds backdropWrites;
     // composition and blend geometries
     WgMesh meshDataBlit;
     // render target dimensions
@@ -88,7 +90,14 @@ private:
     void requestQuad(WgMesh& mesh, const WgRenderTargetState& src, const WgRenderTargetState& dst, const WgRenderTargetState* mask = nullptr);
     void copyEffectTexture(WgContext& context, WgRenderTarget* dst, const WgRenderTargetState& src, bool clear = false);
     WgResolveTarget& getBackdropTarget(WgContext& context, uint32_t width, uint32_t height);
-    WGPUBindGroup prepareBackdrop(WgContext& context, BlendMethod method);
+    WGPUBindGroup beginBlend(WgContext& context, BlendMethod method, const RenderRegion& region);
+    template<class T>
+    WGPUBindGroup beginBlend(WgContext& context, BlendMethod method, const T* paint)
+    {
+        RenderRegion bounds;
+        if ((!activeBackdrop && gpuNativeBlend(method)) || !paint->clippedBounds(bounds)) bounds = paint->viewport;
+        return beginBlend(context, method, bounds);
+    }
 
     // base meshes draw
     void drawMesh(WgContext& context, WgMesh* meshData);
@@ -129,7 +138,7 @@ public:
     // render passes workflow
     void beginCommands(WgContext& context);
     void submitCommands(WgContext& context);
-    void beginRenderPassMS(WgContext& context, const WgRenderTargetState& targetState, bool clearBuffer);
+    void beginRenderPassMS(WgContext& context, const WgRenderTargetState& targetState, bool clearBuffer, bool readBackdrop = false);
     void beginRenderPass(WgContext& context, WgRenderTarget* target, bool clearBuffer = false);
     void endRenderPass();
 
@@ -147,7 +156,7 @@ public:
 
     // render shapes, images and scenes
     void renderShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
-    void renderSolidBatch(const WgSolidBatchRange& range);
+    void renderSolidBatch(WgContext& context, const WgSolidBatchRange& range, BlendMethod method);
     void renderImageBatch(WgImage* image, const WgImageBatchRange& range);
     void renderStencilBatch(const Array<WgShape*>& renderShapes, const WgStencilBatchRange& range);
     void renderImage(WgContext& context, WgImage* rdata, BlendMethod blendMethod);

@@ -154,6 +154,12 @@ void WgCompositor::resize(WgContext& context, uint32_t width, uint32_t height)
 void WgCompositor::setScissorRegion(const RenderRegion& region)
 {
     const auto& bounds = currentTargetState->bounds;
+    // Every color draw, including native batches, can invalidate pixels in
+    // the previous resolve. Use the same bounds that constrain rasterization.
+    if (activeBackdrop) {
+        if (region.contained(bounds)) activeBackdrop = nullptr;
+        else backdropWrites.add(region);
+    }
     const RenderRegion rect{
         tvg::clamp(region.xMin, bounds.xMin, bounds.xMax) - bounds.xMin, tvg::clamp(region.yMin, bounds.yMin, bounds.yMax) - bounds.yMin,
         tvg::clamp(region.xMax, bounds.xMin, bounds.xMax) - bounds.xMin, tvg::clamp(region.yMax, bounds.yMin, bounds.yMax) - bounds.yMin};
@@ -185,20 +191,15 @@ WgResolveTarget& WgCompositor::getBackdropTarget(WgContext& context, uint32_t wi
     return target;
 }
 
-WGPUBindGroup WgCompositor::prepareBackdrop(WgContext& context, BlendMethod method)
+WGPUBindGroup WgCompositor::beginBlend(WgContext& context, BlendMethod method, const RenderRegion& region)
 {
-    switch (method) {
-        case BlendMethod::Screen:
-        case BlendMethod::Exclusion:
-        case BlendMethod::Add: return nullptr;
-        default: break;
+    auto native = gpuNativeBlend(method);
+    if (!native && (!activeBackdrop || backdropWrites.intersects(region))) {
+        beginRenderPassMS(context, *currentTargetState, false, true);
     }
-    endRenderPass();
-    WgResolveTarget& resolved = *currentTargetState->target;
-    auto& backdrop = getBackdropTarget(context, resolved.width, resolved.height);
-    std::swap(resolved, backdrop);
-    beginRenderPassMS(context, *currentTargetState, false);
-    return backdrop.bgTexture;
+    auto backdrop = native ? nullptr : activeBackdrop;
+    setScissorRegion(region);
+    return backdrop;
 }
 
 void WgCompositor::beginCommands(WgContext& context)
@@ -225,12 +226,20 @@ void WgCompositor::beginPass(WgContext& context, const WGPURenderPassDescriptor&
     renderPassEncoder = wgpuCommandEncoderBeginRenderPass(commandEncoder, &desc);
 }
 
-void WgCompositor::beginRenderPassMS(WgContext& context, const WgRenderTargetState& targetState, bool clearBuffer)
+void WgCompositor::beginRenderPassMS(WgContext& context, const WgRenderTargetState& targetState, bool clearBuffer, bool readBackdrop)
 {
     auto target = targetState.target;
-    if (renderPassEncoder && currentTargetState == &targetState && !clearBuffer) return;
+    if (renderPassEncoder && currentTargetState == &targetState && !clearBuffer && !readBackdrop) return;
     endRenderPass();
     currentTargetState = &targetState;
+    if (readBackdrop) {
+        // A resumed parent has already resolved when its child started.
+        // Sample that texture and resolve this pass into a different one.
+        auto& backdrop = getBackdropTarget(context, target->width, target->height);
+        std::swap(static_cast<WgResolveTarget&>(*target), backdrop);
+        activeBackdrop = backdrop.bgTexture;
+        backdropWrites.reset({}, targetState.bounds.sh() > targetState.bounds.sw());
+    }
     const WGPURenderPassDepthStencilAttachment depthStencilAttachment{
         .view = getDepthStencilView(context, target->width, target->height, 4),
         .depthLoadOp = WGPULoadOp_Clear,
@@ -281,6 +290,7 @@ void WgCompositor::endRenderPass()
         wgpuRenderPassEncoderEnd(renderPassEncoder);
         wgpuRenderPassEncoderRelease(renderPassEncoder);
         renderPassEncoder = nullptr;
+        activeBackdrop = nullptr;
     }
 }
 
@@ -436,7 +446,7 @@ void WgCompositor::renderShape(WgContext& context, WgShape* rdata, BlendMethod b
     if (clipped) {
         renderClipPath(context, rdata);
         // Clipped custom blends retain normal compositing.
-        if (blendMethod != BlendMethod::Screen && blendMethod != BlendMethod::Exclusion && blendMethod != BlendMethod::Add) blendMethod = BlendMethod::Normal;
+        if (!gpuNativeBlend(blendMethod)) blendMethod = BlendMethod::Normal;
     }
     if (rdata->strokeFirst) {
         if (blendMethod == BlendMethod::Normal) drawStrokes(context, rdata);
@@ -452,16 +462,17 @@ void WgCompositor::renderShape(WgContext& context, WgShape* rdata, BlendMethod b
     if (clipped) clearClipPath(context, rdata);
 }
 
-void WgCompositor::renderSolidBatch(const WgSolidBatchRange& range)
+void WgCompositor::renderSolidBatch(WgContext& context, const WgSolidBatchRange& range, BlendMethod method)
 {
     const uint64_t vertexSize = static_cast<uint64_t>(range.vertexCount) * sizeof(Point);
     const uint64_t colorSize = static_cast<uint64_t>(range.vertexCount) * sizeof(RenderColor);
     const uint64_t indexSize = static_cast<uint64_t>(range.indexCount) * sizeof(uint32_t);
 
-    setScissorRegion(range.viewport);
+    auto backdrop = beginBlend(context, method, range.viewport);
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
-    wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.solidBatch);
+    if (backdrop) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, backdrop, 0, nullptr);
+    wgpuRenderPassEncoderSetPipeline(renderPassEncoder, method == BlendMethod::Normal ? pipelines.solidBatch : pipelines.solidBlend(context, method, true));
     wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 1, stageBufferGeometry.vbuffer_gpu, range.vertexOffset, vertexSize);
     wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 2, stageBufferSolidColor.vbuffer_gpu, range.colorOffset, colorSize);
     wgpuRenderPassEncoderSetIndexBuffer(renderPassEncoder, stageBufferGeometry.ibuffer_gpu, WGPUIndexFormat_Uint32, range.indexOffset, indexSize);
@@ -551,7 +562,7 @@ void WgCompositor::renderImage(WgContext& context, WgImage* rdata, BlendMethod b
     // apply clip path if necessary
     if (rdata->clips.count != 0) {
         renderClipPath(context, rdata);
-        if (blendMethod != BlendMethod::Screen && blendMethod != BlendMethod::Exclusion && blendMethod != BlendMethod::Add) blendMethod = BlendMethod::Normal;
+        if (!gpuNativeBlend(blendMethod)) blendMethod = BlendMethod::Normal;
         clipImage(context, rdata, blendMethod);
         clearClipPath(context, rdata);
     // use custom blending
@@ -650,7 +661,7 @@ void WgCompositor::drawShape(WgContext& context, WgShape* rdata)
     auto convex = rdata->convex;
     auto mesh = rdata->convex ? &rdata->shape.mesh : &rdata->bboxMesh;
 
-    setScissorRegion(rdata->viewport);
+    beginBlend(context, BlendMethod::Normal, rdata);
 
     // setup stencil rules
     if (!convex) {
@@ -681,9 +692,7 @@ void WgCompositor::blendShape(WgContext& context, WgShape* rdata, BlendMethod bl
 {
     if (!rdata->shape.setting.valid || rdata->shape.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
     WgRenderSettings& settings = rdata->shape.setting;
-    auto backdrop = prepareBackdrop(context, blendMethod);
-    // render shape with blend settings
-    setScissorRegion(rdata->viewport);
+    auto backdrop = beginBlend(context, blendMethod, rdata);
     // setup stencil rules
     WGPURenderPipeline stencilPipeline = (rdata->fillRule == FillRule::NonZero) ? pipelines.nonzero : pipelines.evenodd;
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
@@ -762,7 +771,7 @@ void WgCompositor::drawStrokes(WgContext& context, WgShape* rdata)
     auto direct = rdata->strokeOverlapFree || (rdata->stroke.solid.opacity == 255 && (solid ? rdata->stroke.solid.color.a == 255 : settings.opaque));
     auto clipped = !rdata->clips.empty();
     auto strokeView = stageBufferViewMat[rdata->strokeViewMatIdx];
-    setScissorRegion(rdata->viewport);
+    beginBlend(context, BlendMethod::Normal, rdata);
 
     auto mesh = &rdata->stroke.mesh;
     WGPURenderPipeline pipeline;
@@ -790,8 +799,7 @@ void WgCompositor::blendStrokes(WgContext& context, WgShape* rdata, BlendMethod 
     if (!rdata->stroke.setting.valid || rdata->stroke.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
     WgRenderSettings& settings = rdata->stroke.setting;
     auto strokeView = stageBufferViewMat[rdata->strokeViewMatIdx];
-    auto backdrop = prepareBackdrop(context, blendMethod);
-    setScissorRegion(rdata->viewport);
+    auto backdrop = beginBlend(context, blendMethod, rdata);
     stencilStrokes(context, rdata);
     // setup fill rules
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, strokeView, 0, nullptr);
@@ -812,7 +820,7 @@ void WgCompositor::drawImage(WgContext& context, WgImage* rdata)
 {
     if (rdata->viewport.invalid() || !rdata->bindGroup) return;
     WgRenderSettings& settings = rdata->setting;
-    setScissorRegion(rdata->viewport);
+    beginBlend(context, BlendMethod::Normal, rdata);
     // draw image
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
@@ -826,8 +834,7 @@ void WgCompositor::blendImage(WgContext& context, WgImage* rdata, BlendMethod bl
 {
     if (rdata->viewport.invalid() || !rdata->bindGroup) return;
     WgRenderSettings& settings = rdata->setting;
-    auto backdrop = prepareBackdrop(context, blendMethod);
-    setScissorRegion(rdata->viewport);
+    auto backdrop = beginBlend(context, blendMethod, rdata);
     // setup stencil rules
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 255);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
@@ -880,9 +887,7 @@ void WgCompositor::drawScene(WgContext& context, WgRenderTarget* scene, WgCompos
 
 void WgCompositor::blendScene(WgContext& context, WgRenderTarget* scene, WgCompose* compose, WgMesh& mesh)
 {
-    auto backdrop = prepareBackdrop(context, compose->blend);
-    // blend scene
-    setScissorRegion(compose->aabb);
+    auto backdrop = beginBlend(context, compose->blend, compose->aabb);
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, scene->bgTexture, 0, nullptr);
     if (backdrop) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, backdrop, 0, nullptr);

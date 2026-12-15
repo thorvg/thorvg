@@ -40,10 +40,10 @@ void WgBatchTask::stage(WgCompositor& compositor)
     else compositor.requestSolidBatch(shapes, solidRange);
 }
 
-void WgBatchTask::run(WgContext&, WgCompositor& compositor)
+void WgBatchTask::run(WgContext& context, WgCompositor& compositor)
 {
     if (stencilBatch) compositor.renderStencilBatch(shapes, stencilRange);
-    else compositor.renderSolidBatch(solidRange);
+    else compositor.renderSolidBatch(context, solidRange, blendMethod);
 }
 
 //***********************************************************************
@@ -114,7 +114,7 @@ void WgSceneTask::run(WgContext& context, WgCompositor& compositor)
 
     // scene blending
     if (compose->method == MaskMethod::None) {
-        compositor.beginRenderPassMS(context, dstScene->targetState, false);
+        compositor.beginRenderPassMS(context, dstScene->targetState, false, !gpuNativeBlend(compose->blend));
         compositor.renderScene(context, targetState.target, compose, composeMesh);
         // scene composition (for scenes, that have a handle to mask)
     } else if (maskScene) {

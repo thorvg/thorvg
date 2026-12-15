@@ -53,6 +53,7 @@ struct WgBatchTask : WgRenderTask
     Array<WgShape*> shapes;
     WgSolidBatchRange solidRange;
     WgStencilBatchRange stencilRange;
+    BlendMethod blendMethod{};
     bool stencilBatch{};
 
     WgBatchTask(WgShape* first, WgShape* second, bool stencilBatch);
