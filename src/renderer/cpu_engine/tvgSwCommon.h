@@ -236,6 +236,7 @@ struct SwStroke
     float subPathAngle;
     Point subPathStart;
     float subPathLength;
+    float reach, subPathReach;  // length of the last and the first segment, including curves
     float width;
     float miterlimit;
     SwFill* fill;
@@ -244,7 +245,6 @@ struct SwStroke
     StrokeJoin join;
     bool firstPt;
     bool closedSubPath;
-    bool handleWideStrokes;
 };
 
 struct SwDashStroke
