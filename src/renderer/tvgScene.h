@@ -37,6 +37,7 @@ struct SceneImpl : Scene
     Point fsize;          //fixed scene size
     bool fixed = false;   //true: fixed scene size, false: dynamic size
     bool vdirty = false;
+    bool isolate = false;  // preserve child composition before feathering
     uint8_t opacity;      //for composition
 
     SceneImpl() : impl(Paint::Impl(this))
@@ -147,8 +148,10 @@ struct SceneImpl : Scene
             renderer->beginComposite(cmp, MaskMethod::None, opacity);
         }
 
+        // Feather needs the composited alpha, including opacity and masks of child scenes.
+        auto childFlag = isolate ? CompositionFlag::Invalid : impl.cmpFlag;
         for (auto paint : paints) {
-            ret &= paint->pImpl->render(renderer, impl.cmpFlag);
+            ret &= paint->pImpl->render(renderer, childFlag);
         }
 
         if (cmp) {
@@ -261,10 +264,13 @@ struct SceneImpl : Scene
         }
 
         if (effects) {
-            dup->effects = new Array<RenderEffect*>;
             for (auto& p : *effects) {
                 RenderEffect* ret = nullptr;
                 switch (p->type) {
+                    case SceneEffect::Feather: {
+                        ret = new RenderEffectFeather(*static_cast<RenderEffectFeather*>(p));
+                        break;
+                    }
                     case SceneEffect::GaussianBlur: {
                         ret = new RenderEffectGaussianBlur(*(RenderEffectGaussianBlur*)(p));
                         break;
@@ -294,7 +300,7 @@ struct SceneImpl : Scene
                 if (ret) {
                     ret->rd = nullptr;
                     ret->valid = false;
-                    dup->effects->push(ret);
+                    dup->add(ret);
                 }
             }
         }
@@ -396,16 +402,31 @@ struct SceneImpl : Scene
             }
             delete(effects);
             effects = nullptr;
-            if (damage) impl.damage(vport);
+            isolate = false;
+            if (damage) {
+                impl.damage(vport);
+                if (impl.opacity < 255 && paints.size() == 1) impl.mark(RenderUpdateFlag::Children);
+            }
         }
+        return Result::Success;
+    }
+
+    Result add(RenderEffect* effect)
+    {
+        if (!effect) return Result::InvalidArguments;
+        if (!effects) {
+            effects = new Array<RenderEffect*>;
+            // Single-child opacity moves from the cached paint to the intermediate surface.
+            if (impl.opacity < 255 && paints.size() == 1) impl.mark(RenderUpdateFlag::Children);
+        }
+        if (effect->type == SceneEffect::Feather) isolate = true;
+        effects->push(effect);
         return Result::Success;
     }
 
     Result add(SceneEffect effect, va_list& args)
     {
         if (effect == SceneEffect::Clear) return resetEffects();
-
-        if (!this->effects) this->effects = new Array<RenderEffect*>;
 
         RenderEffect* re = nullptr;
 
@@ -437,11 +458,7 @@ struct SceneImpl : Scene
             default: break;
         }
 
-        if (!re) return Result::InvalidArguments;
-
-        this->effects->push(re);
-
-        return Result::Success;
+        return add(re);
     }
 };
 

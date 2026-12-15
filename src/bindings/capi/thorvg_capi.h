@@ -2429,6 +2429,26 @@ TVG_API Tvg_Result tvg_scene_add_effect_gaussian_blur(Tvg_Paint scene, double si
 TVG_API Tvg_Result tvg_scene_add_effect_motion_blur(Tvg_Paint scene, double distance, double angle, int quality);
 
 /**
+ * @brief Feathers the composited scene silhouette on OpenGL and WebGPU.
+ *
+ * @param[in] scene The scene to apply the effect to.
+ * @param[in] outer Distance outside the silhouette in scene-local units.
+ * @param[in] inner Distance inside the silhouette in scene-local units.
+ *
+ * Set @p inner to zero to preserve opaque pixels, @p outer to zero for an inward
+ * fade, or use equal widths for a centered fade. Two zero widths have no effect.
+ * Each distance is multiplied by the larger of the two transformed axis lengths
+ * and limited to 255 pixels. Software canvases skip the effect.
+ *
+ * @retval TVG_RESULT_INVALID_ARGUMENT The paint is not a scene or a width is
+ *         negative, non-finite or outside the range of a float.
+ * @retval TVG_RESULT_NOT_SUPPORTED A nonzero feather was requested without GPU support.
+ *
+ * @note Experimental API
+ */
+TVG_API Tvg_Result tvg_scene_add_effect_feather(Tvg_Paint scene, double outer, double inner);
+
+/**
  * @brief Adds a drop shadow effect to the scene.
  *
  * This function adds a drop shadow with a Gaussian blur to the scene. The shadow

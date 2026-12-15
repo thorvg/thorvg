@@ -65,3 +65,18 @@ Result Scene::add(SceneEffect effect, ...) noexcept
     va_end(args);
     return ret;
 }
+
+Result Scene::add(SceneEffect effect, double outer, double inner) noexcept
+{
+    auto valid = [](double width) {
+        return width >= 0.0 && width <= double(FLT_MAX);
+    };
+    if (effect != SceneEffect::Feather || !valid(outer) || !valid(inner)) return Result::InvalidArguments;
+    if (float(outer) == 0.0f && float(inner) == 0.0f) return Result::Success;
+
+#if defined(THORVG_GL_ENGINE_SUPPORT) || defined(THORVG_WG_ENGINE_SUPPORT)
+    return to<SceneImpl>(this)->add(new RenderEffectFeather(float(outer), float(inner)));
+#else
+    return Result::NonSupport;
+#endif
+}

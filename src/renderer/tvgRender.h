@@ -525,6 +525,62 @@ struct RenderEffectGaussianBlur : RenderEffect
     }
 };
 
+struct RenderEffectFeather : RenderEffect
+{
+    float outer, inner;
+    float outset = 0.0f, inset = 0.0f;
+    float spacing = 1.0f;
+
+    RenderEffectFeather(float outer, float inner) :
+        outer(outer), inner(inner)
+    {
+        type = SceneEffect::Feather;
+    }
+
+    void update(const Matrix& transform)
+    {
+        auto scale = tvg::scaling(transform);
+        if (!std::isfinite(scale)) {
+            valid = false;
+            return;
+        }
+
+        // Store each horizontal distance in one channel of an RGBA8 texture.
+        outset = std::min(outer * scale, 255.0f);
+        inset = std::min(inner * scale, 255.0f);
+        valid = outset > 0.0f || inset > 0.0f;
+        if (!valid) return;
+
+        // Aim for 24 samples per outer radius. Half-pixel steps keep the grid
+        // stable while animating the width. Inner-only fades stay at full resolution.
+        spacing = std::max(1.0f, floorf(outset / 12.0f + 0.5f) * 0.5f);
+
+        // Leave a transparent sample beyond the rounded paint bounds, even for inner feather.
+        auto r = std::max(2, int32_t(ceilf(outset)));
+        extend = {-r, -r, r, r};
+    }
+
+    RenderRegion grid(const RenderRegion& vp, float* params) const
+    {
+        // Reduce only the output grid. Keep both endpoints and anchor it to the canvas.
+        auto w = vp.sw();
+        auto h = vp.sh();
+        auto pitch = std::min(w, h) < 8 ? 1.0f : spacing;
+        params[0] = float(w);
+        params[1] = float(h);
+        params[2] = outset;
+        params[3] = inset;
+        params[4] = fmodf(float(vp.xMin), pitch);
+        params[5] = fmodf(float(vp.yMin), pitch);
+        // Radius squared of the color kernel. Keep it at least two pixels wide.
+        params[6] = std::max(4.0f, outset * outset / 625.0f);
+        params[7] = pitch;
+        auto gw = 1 + int32_t(ceilf((w - 1 + params[4]) / pitch));
+        auto gh = 1 + int32_t(ceilf((h - 1 + params[5]) / pitch));
+        return {0, 0, gw, gh};
+    }
+};
+
 struct RenderEffectMotionBlur : RenderEffect
 {
     float distance;
