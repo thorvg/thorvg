@@ -41,6 +41,8 @@ private:
     GlProgram* pBlurH{};
     GlProgram* pDropShadow{};
     GlProgram* pMotionBlur{};
+    GlProgram* pFeatherH{};
+    GlProgram* pFeatherV{};
     GlProgram* pFill{};
     GlProgram* pTint{};
     GlProgram* pTritone{};
@@ -57,6 +59,7 @@ private:
     bool region(RenderEffectDropShadow* effect);
 
     GlRenderTask* render(RenderEffectMotionBlur* effect, GlRenderTarget* dstFbo, Array<GlRenderTargetPool*>& blendPool, const RenderRegion& vp, uint32_t voffset, uint32_t ioffset);
+    GlRenderTask* render(RenderEffectFeather* effect, GlRenderTarget* dstFbo, Array<GlRenderTargetPool*>& blendPool, const RenderRegion& vp, uint32_t voffset, uint32_t ioffset);
     GlRenderTask* render(RenderEffectGaussianBlur* effect, GlRenderTarget* dstFbo, Array<GlRenderTargetPool*>& blendPool, const RenderRegion& vp, uint32_t voffset, uint32_t ioffset);
     GlRenderTask* render(RenderEffectDropShadow* effect, GlRenderTarget* dstFbo, Array<GlRenderTargetPool*>& blendPool, const RenderRegion& vp, uint32_t voffset, uint32_t ioffset);
     GlRenderTask* render(RenderEffect* effect, GlRenderTarget* dstFbo, Array<GlRenderTargetPool*>& blendPool, const RenderRegion& vp, uint32_t voffset, uint32_t ioffset);
