@@ -221,8 +221,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
 
     auto stencilMode = shape.geometry.stencilMode(flag);
     auto a = MULTIPLY(c.a, shape.opacity);
-    auto native = gpuNativeBlend(mBlendMethod);
-    if (!stroke && native && stencilMode == GlStencilMode::None && shape.clips.empty()) {
+    if (!stroke && stencilMode == GlStencilMode::None && shape.clips.empty()) {
         currentPass()->addSolid(shape.geometry, {c.r, c.g, c.b, a}, mBlendMethod, depth, item.viewport, item.viewBounds);
         return;
     }
@@ -239,6 +238,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
 
     // Repeated fragments can safely overwrite a result computed from the
     // same backdrop. Native blends need stencil coverage for overlapping strokes.
+    auto native = gpuNativeBlend(mBlendMethod);
     if (stroke && (!native || (mBlendMethod == BlendMethod::Normal && a == 255))) {
         stencilMode = GlStencilMode::None;
     }

@@ -375,11 +375,12 @@ void GlComposeTask::run(GlStateCache& state)
     state.viewport(0, 0, renderWidth, renderHeight);
     state.scissor(0, 0, renderWidth, renderHeight);
 
-    for (auto task : tasks) {
-        if (task->backdrop) {
-            resolve(state, task->viewport);
-            state.bindFramebuffer(GL_FRAMEBUFFER, getSelfFbo());
-        }
+    // Resolve in final draw order, after scheduling and batch promotion.
+    GpuBatchBounds writes;
+    uint32_t backdropEnd = 0;
+    for (uint32_t i = 0; i < tasks.count; ++i) {
+        auto task = tasks[i];
+        if (task->backdrop && i >= backdropEnd) backdropEnd = resolveBackdrop(state, writes, i);
         task->run(state);
     }
 
@@ -389,6 +390,40 @@ void GlComposeTask::run(GlStateCache& state)
     GL_CHECK(glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, attachments));
 #endif
     resolve(state, {0, 0, int32_t(renderWidth), int32_t(renderHeight)});
+}
+
+uint32_t GlComposeTask::resolveBackdrop(GlStateCache& state, GpuBatchBounds& writes, uint32_t first)
+{
+    // The multisample color attachment and its resolve texture are distinct.
+    // A later draw can use the same texture until it reads a modified pixel.
+    auto region = tasks[first]->viewport;
+    auto cost = gpuResolveCost(region);
+    writes.reset(region, renderHeight > renderWidth);
+    auto end = first + 1;
+    auto pending = end;
+    for (; end < tasks.count; ++end) {
+        auto task = tasks[end];
+        if (task->viewport.invalid()) break;
+        if (!task->backdrop) continue;
+
+        // Include intervening native draws only if another blend needs them.
+        while (pending < end) {
+            writes.add(tasks[pending++]->viewport);
+        }
+        if (writes.intersects(task->viewport)) break;
+        region.add(task->viewport);
+        cost += gpuResolveCost(task->viewport);
+    }
+
+    if (gpuResolveCost(region) <= cost) resolve(state, region);
+    else {
+        // Sparse draws can share the same framebuffer bindings.
+        for (auto i = first; i < end; ++i) {
+            if (tasks[i]->backdrop) resolve(state, tasks[i]->viewport);
+        }
+    }
+    state.bindFramebuffer(GL_FRAMEBUFFER, getSelfFbo());
+    return end;
 }
 
 void GlComposeTask::resolve(GlStateCache& state, const RenderRegion& region)

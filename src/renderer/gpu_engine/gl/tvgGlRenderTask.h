@@ -179,6 +179,7 @@ struct GlComposeTask : GlRenderTask
 
     void run(GlStateCache& state) override;
     void resolve(GlStateCache& state, const RenderRegion& region);
+    uint32_t resolveBackdrop(GlStateCache& state, GpuBatchBounds& writes, uint32_t first);
     void setRenderSize(uint32_t width, uint32_t height)
     {
         renderWidth = width;
