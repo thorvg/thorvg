@@ -128,35 +128,32 @@ struct SwShapeTask : SwTask
 
     void run(unsigned tid) override
     {
+        auto flag = flags[0];
         auto strokeWidth = validStrokeWidth(clipper);
         auto fill = (rshape->fill || rshape->color.a > 0 || clipper);
-        auto updateShape = (flags[0] & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Clip)) || (fill != filled);
-        auto updateFill = flags[0] & (RenderUpdateFlag::Color | RenderUpdateFlag::Gradient | RenderUpdateFlag::Transform);
+        if (fill != filled) flag |= RenderUpdateFlag::Path;
+        auto updateShape = flag & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Clip);
+        auto updateFill = flag & (RenderUpdateFlag::Color | RenderUpdateFlag::Gradient | RenderUpdateFlag::Transform);
 
         //Shape
         if (updateShape) {
             shapeReset(shape);
-            if (fill) {
-                auto composite = clips.count > 0 ? true : false;
-                if (!shapeGenRle(shape, rshape, transform, clipBox, curBox, renderer->mpool, tid, composite, antialiasing(strokeWidth))) {
-                    updateFill = false;
-                    curBox.reset();
-                }
-            } else {
+            filled = fill;
+            if (!fill || !shapeGenRle(shape, rshape, transform, clipBox, curBox, renderer->mpool, tid, !clips.empty(), antialiasing(strokeWidth))) {
+                updateFill = false;
                 curBox.reset();
             }
-            filled = fill;
         }
         //Fill
         if (updateFill) {
-            if (!fillPrepare(shape.fill, rshape->fill, transform, renderer->surface, opacity, (flags[0] & RenderUpdateFlag::Gradient))) goto dismiss;
+            if (!fillPrepare(shape.fill, rshape->fill, transform, renderer->surface, opacity, (flag & RenderUpdateFlag::Gradient))) goto dismiss;
         }
         //Stroke
         if (strokeWidth > 0.0f) {
-            auto updateStroke = updateShape || (flags[0] & RenderUpdateFlag::Stroke);
+            auto updateStroke = updateShape || (flag & RenderUpdateFlag::Stroke);
             if (updateStroke && !shapeGenStrokeRle(shape, rshape, transform, clipBox, curBox, renderer->mpool, tid, renderer->antiAlias)) goto dismiss;
-            auto ctable = flags[0] & RenderUpdateFlag::GradientStroke;
-            if (ctable || flags[0] & RenderUpdateFlag::Transform) {
+            auto ctable = flag & RenderUpdateFlag::GradientStroke;
+            if (ctable || flag & RenderUpdateFlag::Transform) {
                 if (!fillPrepare(shape.stroke->fill, rshape->strokeFill(), transform, renderer->surface, opacity, ctable)) goto dismiss;
             }
         } else {
