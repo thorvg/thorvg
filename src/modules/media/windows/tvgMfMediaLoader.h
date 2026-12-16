@@ -49,7 +49,7 @@ struct MfMediaLoader : MediaLoader
     Result volume(float volume) override;
     Result mute(bool on) override;
 
-    Result open(const wchar_t* url, IMFByteStream* stream);
+    Result open(const wchar_t* url, IStream* memory);
     bool readback(uint32_t* frame);
     void post(double position, bool playing);  // caller holds key
     void run();

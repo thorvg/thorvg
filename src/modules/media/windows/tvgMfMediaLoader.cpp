@@ -128,7 +128,7 @@ static void _term()
     CoDecrementMTAUsage(_mf.mta);
 }
 
-Result MfMediaLoader::open(const wchar_t* url, IMFByteStream* stream)
+Result MfMediaLoader::open(const wchar_t* url, IStream* memory)
 {
     static constexpr auto LOAD_TIMEOUT = 10000UL;  // milliseconds
 
@@ -205,9 +205,12 @@ Result MfMediaLoader::open(const wchar_t* url, IMFByteStream* stream)
     auto wait = [](HANDLE event) {
         return WaitForSingleObject(event, LOAD_TIMEOUT) == WAIT_OBJECT_0;
     };
+    IMFByteStream* stream = nullptr;
+    if (memory && FAILED(MFCreateMFByteStreamOnStream(memory, &stream))) return Result::SystemError;
     auto source = SysAllocString(url);
     ret = source && SUCCEEDED(stream ? engine->SetSourceFromByteStream(stream, source) : engine->SetSource(source));
     SysFreeString(source);
+    _release(stream);
 
     // The engine fails the whole load when any track, the audio too, has no installed decoder.
     if (!ret || !wait(notify->loaded) || !engine->HasVideo() || !wait(notify->ready) || notify->failed) {
@@ -316,7 +319,7 @@ void MfMediaLoader::run()
 
         // The write slot is separate from the latest slot consumed by sync().
         auto& frame = ring.frames[ring.write];
-        if (!frame) frame = tvg::malloc<uint32_t>(static_cast<uint32_t>(w * h) * sizeof(uint32_t));
+        if (!frame) frame = tvg::malloc<uint32_t>(size_t(w) * size_t(h) * sizeof(uint32_t));
         if (!readback(frame)) return;
 
         ScopedLock lock(key);
@@ -377,7 +380,8 @@ void MfMediaLoader::run()
 
         // The time follows the engine clock, which goes on when the audio outlasts the video.
         // The clock runs past the duration before the engine ends; keep it short of the end time.
-        if (enginePlaying && !seeking) {
+        // Sample once more when applying a pause.
+        if ((enginePlaying || pending) && !seeking) {
             auto now = engine->GetCurrentTime();
             auto end = static_cast<double>(totalTime) - TIME_EPSILON;
             auto time = static_cast<float>(now < end ? now : end);
@@ -419,11 +423,10 @@ Result MfMediaLoader::open(const char* data, uint32_t size, TVG_UNUSED const Loa
 {
     // The source stream keeps a copy because playback may outlive the given buffer.
     auto memory = SHCreateMemStream(reinterpret_cast<const BYTE*>(data), size);
+    if (!memory) return Result::FailedAllocation;
 
     // The url only hints the container format of the stream.
-    IMFByteStream* stream = nullptr;
-    auto ret = SUCCEEDED(MFCreateMFByteStreamOnStream(memory, &stream)) ? open(L"memory.mp4", stream) : Result::SystemError;
-    _release(stream);
+    auto ret = open(L"memory.mp4", memory);
     memory->Release();
     return ret;
 }
@@ -466,9 +469,9 @@ bool MfMediaLoader::sync()
     if (notify->failed) return false;
 
     ScopedLock lock(key);
-    // Follow the clock while playing; the end and a requested time hold theirs.
+    // A seek or stop takes precedence over the last clock sample.
     if (ended) curTime = totalTime;
-    else if (request.playing && request.position == NO_SEEK && clock != NO_CLOCK) curTime = clock;
+    else if (request.position == NO_SEEK && clock != NO_CLOCK) curTime = clock;
 
     // A duplicated picture needs the image update even when another one took the frame.
     if (!ring.updated) return sharing > 0;
