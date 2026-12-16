@@ -29,6 +29,9 @@
 #ifdef THORVG_GIF_SAVER_SUPPORT
     #include "tvgGifSaver.h"
 #endif
+#ifdef THORVG_SVG_SAVER_SUPPORT
+    #include "tvgSvgSaver.h"
+#endif
 
 #ifdef THORVG_PNG_SAVER_SUPPORT
 #include "tvgPngSaver.h"
@@ -69,6 +72,12 @@ static SaveModule* _find(FileType type)
 #endif
             break;
         }
+        case FileType::Svg: {
+#ifdef THORVG_SVG_SAVER_SUPPORT
+            return new SvgSaver;
+#endif
+            break;
+        }
         default: {
             break;
         }
@@ -83,6 +92,10 @@ static SaveModule* _find(FileType type)
         }
         case FileType::Png: {
             format = "PNG";
+            break;
+        }
+        case FileType::Svg: {
+            format = "SVG";
             break;
         }
         default: {
@@ -101,6 +114,7 @@ static SaveModule* _find(const char* filename)
     if (!ext) return nullptr;
     if (!strcmp(ext, "gif")) return _find(FileType::Gif);
     if (!strcmp(ext, "png")) return _find(FileType::Png);
+    if (!strcmp(ext, "svg")) return _find(FileType::Svg);
     return nullptr;
 }
 
