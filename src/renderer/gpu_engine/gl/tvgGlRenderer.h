@@ -26,6 +26,7 @@
 #include "tvgArray.h"
 #include "tvgGlRenderTarget.h"
 #include "tvgGlRenderTask.h"
+#include "tvgGlProgram.h"
 #include "tvgGlGpuBuffer.h"
 #include "tvgGlTextureMgr.h"
 #include "tvgGlRenderPass.h"
@@ -36,49 +37,6 @@
 
 struct GlRenderer : RenderMethod
 {
-    enum class BlendSource { Image, Scene, Solid, LinearGradient, RadialGradient, ConicGradient, Count };
-
-    enum BlendShader
-    {
-        BS_Multiply,
-        BS_Overlay,
-        BS_Darken,
-        BS_Lighten,
-        BS_ColorDodge,
-        BS_ColorBurn,
-        BS_HardLight,
-        BS_SoftLight,
-        BS_Difference,
-        BS_Hue,
-        BS_Saturation,
-        BS_Color,
-        BS_Luminosity,
-        BlendShaderCount
-    };
-
-    enum RenderTypes
-    {
-        RT_Color = 0,
-        RT_LinGradient,
-        RT_RadGradient,
-        RT_ConGradient,
-        RT_Image,
-        RT_MaskAlpha,
-        RT_MaskAlphaInv,
-        RT_MaskLuma,
-        RT_MaskLumaInv,
-        RT_MaskAdd,
-        RT_MaskSub,
-        RT_MaskIntersect,
-        RT_MaskDifference,
-        RT_MaskLighten,
-        RT_MaskDarken,
-        RT_Stencil,
-        RT_Blit,
-        RT_Blend,
-        RT_None = RT_Blend + BlendShaderCount * uint32_t(BlendSource::Count)
-    };
-
     //main features
     bool preUpdate() override;
     RenderData prepare(const RenderShape& rshape, RenderData data, const Matrix& transform, const Array<RenderData>& clips, uint8_t opacity, RenderUpdateFlag flags, bool clipper) override;
@@ -128,9 +86,8 @@ struct GlRenderer : RenderMethod
     GlRenderer(); 
     ~GlRenderer();
 
-    void initShaders();
     static RenderRegion viewportRegion(const RenderRegion& vp, const RenderRegion& bbox);
-    GlRenderTask* createPrimitiveTask(RenderTypes type, BlendSource source, const RenderRegion& viewRegion, GlRenderTarget*& dstCopyFbo);
+    GlRenderTask* createPrimitiveTask(GlPrograms::Type type, GlBlendSource source, const RenderRegion& viewRegion, GlRenderTarget*& dstCopyFbo);
     void bindBlendTarget(GlRenderTask* task, const GlRenderTarget* dstCopyFbo, const RenderRegion& viewRegion, uint32_t binding);
     void drawPrimitive(GlShape& sdata, const RenderColor& c, RenderUpdateFlag flag, int32_t depth);
     void drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFlag flag, int32_t depth);
@@ -140,7 +97,6 @@ struct GlRenderer : RenderMethod
 
     bool beginComplexBlending(const RenderRegion& vp, RenderRegion bounds);
     void endBlendingCompose(GlRenderTask* stencilTask);
-    GlProgram* getBlendProgram(BlendMethod method, BlendSource source);
     void prepareBlitTask(GlBlitTask* task);
     void prepareCmpTask(GlRenderTask* task, const RenderRegion& vp, uint32_t cmpWidth, uint32_t cmpHeight);
     void endRenderPass(RenderCompositor* cmp);
@@ -160,7 +116,7 @@ struct GlRenderer : RenderMethod
     GlRenderTarget mRootTarget;
     GlEffect mEffect;
     Array<GlShape*> mPendingShapes;
-    Array<GlProgram*> mPrograms;
+    GlPrograms mPrograms;
 
     Array<GlRenderTargetPool*> mComposePool;
     Array<GlRenderTargetPool*> mBlendPool;

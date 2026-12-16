@@ -154,7 +154,7 @@ GlStencilCoverBatch::Preparation GlStencilCoverBatch::prepare(GlRenderer& render
     // pre-mutation answer to keep the index stream mergeable.
     result.merge = mergeable(pass, result.mode, result.clipped, result.bounds, result.buffer);
 
-    result.stencil = new GlRenderTask(renderer.mPrograms[GlRenderer::RT_Stencil]);
+    result.stencil = new GlRenderTask(renderer.mPrograms[GlPrograms::Stencil]);
     result.stencil->setViewMatrix(cover->viewMatrix);
     result.stencil->drawDepth = cover->drawDepth;
     result.indices = drawStencilGeometry(result.stencil, gpuBuffer, result.buffer);

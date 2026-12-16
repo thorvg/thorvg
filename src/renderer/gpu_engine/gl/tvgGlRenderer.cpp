@@ -25,8 +25,6 @@
 #include "tvgGlRenderer.h"
 #include "tvgGlGpuBuffer.h"
 #include "tvgGlRenderTask.h"
-#include "tvgGlProgram.h"
-#include "tvgGlShaderSrc.h"
 #include "tvgRender.h"
 
 /************************************************************************/
@@ -169,86 +167,13 @@ GlRenderer::~GlRenderer()
     if (mContext) currentContext();
     flush();
     textures.clear();
-
-    for (auto& p : mPrograms) delete (p);
+    mPrograms.release();
 
     _rendererMtx.lock();
     --_rendererCnt;
     _rendererMtx.unlock();
 }
 
-
-void GlRenderer::initShaders()
-{
-    mPrograms.reserve((int)RT_None);
-
-#if 1  //for optimization
-    #define LINEAR_TOTAL_LENGTH 2820
-    #define RADIAL_TOTAL_LENGTH 5301
-    #define CONIC_TOTAL_LENGTH 3069
-    #define BLEND_TOTAL_LENGTH 7567
-#else
-    #define COMMON_TOTAL_LENGTH strlen(STR_GRADIENT_FRAG_COMMON_VARIABLES) + strlen(STR_GRADIENT_FRAG_COMMON_FUNCTIONS) + 1
-    #define LINEAR_TOTAL_LENGTH strlen(STR_LINEAR_GRADIENT_BLOCK) + strlen(STR_LINEAR_GRADIENT_FUNCTIONS) + strlen(STR_GRADIENT_MAIN) + COMMON_TOTAL_LENGTH
-    #define RADIAL_TOTAL_LENGTH strlen(STR_RADIAL_GRADIENT_BLOCK) + strlen(STR_RADIAL_GRADIENT_FUNCTIONS) + strlen(STR_GRADIENT_MAIN) + COMMON_TOTAL_LENGTH
-    #define CONIC_TOTAL_LENGTH strlen(STR_CONIC_GRADIENT_BLOCK) + strlen(STR_CONIC_GRADIENT_FUNCTIONS) + strlen(STR_GRADIENT_MAIN) + COMMON_TOTAL_LENGTH
-    #define BLEND_TOTAL_LENGTH strlen(STR_GRADIENT_FRAG_COMMON_VARIABLES) + strlen(STR_RADIAL_GRADIENT_BLOCK) + strlen(STR_GRADIENT_FRAG_COMMON_FUNCTIONS) + strlen(STR_RADIAL_GRADIENT_FUNCTIONS) + strlen(BLEND_SHAPE_GRADIENT_FRAG_HEADER) + strlen(BLEND_FRAG_LUM_HELPER) + strlen(BLEND_FRAG_SAT_HELPER) + strlen(COLOR_BURN_BLEND_FRAG) + 1
-#endif
-
-    char linearGradientFragShader[LINEAR_TOTAL_LENGTH];
-    snprintf(linearGradientFragShader, LINEAR_TOTAL_LENGTH, "%s%s%s%s%s",
-        STR_GRADIENT_FRAG_COMMON_VARIABLES,
-        STR_LINEAR_GRADIENT_BLOCK,
-        STR_GRADIENT_FRAG_COMMON_FUNCTIONS,
-        STR_LINEAR_GRADIENT_FUNCTIONS,
-        STR_GRADIENT_MAIN
-    );
-
-    char radialGradientFragShader[RADIAL_TOTAL_LENGTH];
-    snprintf(radialGradientFragShader, RADIAL_TOTAL_LENGTH, "%s%s%s%s%s",
-        STR_GRADIENT_FRAG_COMMON_VARIABLES,
-        STR_RADIAL_GRADIENT_BLOCK,
-        STR_GRADIENT_FRAG_COMMON_FUNCTIONS,
-        STR_RADIAL_GRADIENT_FUNCTIONS,
-        STR_GRADIENT_MAIN
-    );
-
-    char conicGradientFragShader[CONIC_TOTAL_LENGTH];
-    snprintf(conicGradientFragShader, CONIC_TOTAL_LENGTH, "%s%s%s%s%s",
-        STR_GRADIENT_FRAG_COMMON_VARIABLES,
-        STR_CONIC_GRADIENT_BLOCK,
-        STR_GRADIENT_FRAG_COMMON_FUNCTIONS,
-        STR_CONIC_GRADIENT_FUNCTIONS,
-        STR_GRADIENT_MAIN
-    );
-
-    mPrograms.push(new GlProgram(COLOR_VERT_SHADER, COLOR_FRAG_SHADER));
-    mPrograms.push(new GlProgram(STR_GRADIENT_VERT_BODY, linearGradientFragShader, STR_LINEAR_GRADIENT_BLOCK));
-    mPrograms.push(new GlProgram(STR_GRADIENT_VERT_BODY, radialGradientFragShader, STR_RADIAL_GRADIENT_BLOCK));
-    mPrograms.push(new GlProgram(STR_GRADIENT_VERT_BODY, conicGradientFragShader, STR_CONIC_GRADIENT_BLOCK));
-    mPrograms.push(new GlProgram(IMAGE_VERT_SHADER, IMAGE_FRAG_SHADER));
-
-    // compose Renderer
-    mPrograms.push(new GlProgram(MASK_VERT_SHADER, MASK_ALPHA_FRAG_SHADER));
-    mPrograms.push(new GlProgram(MASK_VERT_SHADER, MASK_INV_ALPHA_FRAG_SHADER));
-    mPrograms.push(new GlProgram(MASK_VERT_SHADER, MASK_LUMA_FRAG_SHADER));
-    mPrograms.push(new GlProgram(MASK_VERT_SHADER, MASK_INV_LUMA_FRAG_SHADER));
-    mPrograms.push(new GlProgram(MASK_VERT_SHADER, MASK_ADD_FRAG_SHADER));
-    mPrograms.push(new GlProgram(MASK_VERT_SHADER, MASK_SUB_FRAG_SHADER));
-    mPrograms.push(new GlProgram(MASK_VERT_SHADER, MASK_INTERSECT_FRAG_SHADER));
-    mPrograms.push(new GlProgram(MASK_VERT_SHADER, MASK_DIFF_FRAG_SHADER));
-    mPrograms.push(new GlProgram(MASK_VERT_SHADER, MASK_LIGHTEN_FRAG_SHADER));
-    mPrograms.push(new GlProgram(MASK_VERT_SHADER, MASK_DARKEN_FRAG_SHADER));
-
-    // stencil Renderer
-    mPrograms.push(new GlProgram(STENCIL_VERT_SHADER, STENCIL_FRAG_SHADER));
-
-    // blit Renderer
-    mPrograms.push(new GlProgram(BLIT_VERT_SHADER, BLIT_FRAG_SHADER));
-
-    // Reserve custom blend programs for each source.
-    while (mPrograms.count < static_cast<uint32_t>(RT_None)) mPrograms.push(nullptr);
-}
 
 RenderRegion GlRenderer::viewportRegion(const RenderRegion& vp, const RenderRegion& bbox)
 {
@@ -274,7 +199,7 @@ static bool _nativeBlend(BlendMethod method)
     return method == BlendMethod::Normal || method == BlendMethod::Screen || method == BlendMethod::Exclusion || method == BlendMethod::Add;
 }
 
-GlRenderTask* GlRenderer::createPrimitiveTask(RenderTypes type, BlendSource source, const RenderRegion& viewRegion, GlRenderTarget*& dstCopyFbo)
+GlRenderTask* GlRenderer::createPrimitiveTask(GlPrograms::Type type, GlBlendSource source, const RenderRegion& viewRegion, GlRenderTarget*& dstCopyFbo)
 {
     dstCopyFbo = nullptr;
 
@@ -287,7 +212,7 @@ GlRenderTask* GlRenderer::createPrimitiveTask(RenderTypes type, BlendSource sour
     dstCopyFbo = mBlendPool[0]->getRenderTarget(currentPass()->getViewport());
 #endif
 
-    auto program = getBlendProgram(mBlendMethod, source);
+    auto program = mPrograms.blend(mBlendMethod, source);
     return new GlDirectBlendTask(program, currentPass()->fbo, dstCopyFbo, viewRegion);
 }
 
@@ -338,7 +263,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
     if (!shape.clips.empty()) mSolidBatch.clear();
 
     GlRenderTarget* dstCopyFbo = nullptr;
-    auto task = createPrimitiveTask(RT_Color, BlendSource::Solid, viewRegion, dstCopyFbo);
+    auto task = createPrimitiveTask(GlPrograms::Color, GlBlendSource::Solid, viewRegion, dstCopyFbo);
     auto viewMatrix = _viewMatrix(shape.geometry, currentPass()->getViewMatrix(), flag);
 
     task->setViewMatrix(viewMatrix);
@@ -397,13 +322,13 @@ void GlRenderer::drawPrimitive(GlShape& shape, const Fill* fill, RenderUpdateFla
     auto conic = type == Type::ConicGradient;
     auto viewRegion = viewportRegion(vp, bbox);
 
-    RenderTypes taskType = RT_None;
-    auto blendSource = BlendSource::LinearGradient;
+    GlPrograms::Type taskType;
+    auto blendSource = GlBlendSource::LinearGradient;
 
     float x, y, r, fx, fy, fr, angle;
 
     if (type == Type::LinearGradient) {
-        taskType = RT_LinGradient;
+        taskType = GlPrograms::LinearGradient;
     } else if (radial) {
         auto radialFill = static_cast<const RadialGradient*>(fill);
         radialFill->radial(&x, &y, &r, &fx, &fy, &fr);
@@ -416,12 +341,12 @@ void GlRenderer::drawPrimitive(GlShape& shape, const Fill* fill, RenderUpdateFla
             return;
         }
 
-        taskType = RT_RadGradient;
-        blendSource = BlendSource::RadialGradient;
+        taskType = GlPrograms::RadialGradient;
+        blendSource = GlBlendSource::RadialGradient;
     } else if (conic) {
         static_cast<const ConicGradient*>(fill)->conic(&x, &y, &angle);
-        taskType = RT_ConGradient;
-        blendSource = BlendSource::ConicGradient;
+        taskType = GlPrograms::ConicGradient;
+        blendSource = GlBlendSource::ConicGradient;
     } else return;
 
     auto task = createPrimitiveTask(taskType, blendSource, viewRegion, dstCopyFbo);
@@ -536,7 +461,7 @@ void GlRenderer::drawClip(Array<RenderData>& clips, const RenderRegion& viewBoun
         auto shape = static_cast<GlShape*>(clips[i]);
         auto flag = (shape->geometry.stroke.vertex.count > 0) ? RenderUpdateFlag::Stroke : RenderUpdateFlag::Path;
 
-        auto clipTask = new GlRenderTask(mPrograms[RT_Stencil]);
+        auto clipTask = new GlRenderTask(mPrograms[GlPrograms::Stencil]);
         clipTask->setDrawDepth(clipDepths[i]);
         clipTask->setViewMatrix(_viewMatrix(shape->geometry, viewMatrix, flag));
         shape->geometry.draw(clipTask, &mGpuBuffer, flag);
@@ -545,7 +470,7 @@ void GlRenderer::drawClip(Array<RenderData>& clips, const RenderRegion& viewBoun
         clipBounds.intersect(viewBounds);
         clipTask->setViewport(viewportRegion(passViewport, clipBounds));
 
-        auto maskTask = new GlRenderTask(mPrograms[RT_Stencil]);
+        auto maskTask = new GlRenderTask(mPrograms[GlPrograms::Stencil]);
 
         maskTask->setDrawDepth(clipDepths[i]);
         maskTask->addVertexLayout(GlVertexLayout{0, 2, 2 * sizeof(float), identityVertexOffset, GL_FLOAT, GL_FALSE, mGpuBuffer.getBufferId()});
@@ -601,8 +526,8 @@ void GlRenderer::endBlendingCompose(GlRenderTask* stencilTask)
 
     stencilTask->setDrawDepth(currentPass()->nextDrawDepth());
     stencilTask->setViewMatrix(currentPass()->getViewMatrix());
-    
-    auto program = getBlendProgram(mBlendMethod, BlendSource::Image);
+
+    auto program = mPrograms.blend(mBlendMethod, GlBlendSource::Image);
     auto task = new GlComplexBlendTask(program, currentPass()->fbo, dstCopyFbo, stencilTask, composeTask);
     prepareCmpTask(task, vp, blendPass->getFboWidth(), blendPass->getFboHeight());
     task->setDrawDepth(currentPass()->nextDrawDepth());
@@ -625,110 +550,6 @@ void GlRenderer::endBlendingCompose(GlRenderTask* stencilTask)
     currentPass()->addRenderTask(task);
 
     delete(blendPass);
-}
-
-
-GlProgram* GlRenderer::getBlendProgram(BlendMethod method, BlendSource source)
-{
-    // custom blend shaders
-    static const char* shaderFunc[BlendShaderCount] {
-        MULTIPLY_BLEND_FRAG,
-        OVERLAY_BLEND_FRAG,
-        DARKEN_BLEND_FRAG,
-        LIGHTEN_BLEND_FRAG,
-        COLOR_DODGE_BLEND_FRAG,
-        COLOR_BURN_BLEND_FRAG,
-        HARD_LIGHT_BLEND_FRAG,
-        SOFT_LIGHT_BLEND_FRAG,
-        DIFFERENCE_BLEND_FRAG,
-        HUE_BLEND_FRAG,
-        SATURATION_BLEND_FRAG,
-        COLOR_BLEND_FRAG,
-        LUMINOSITY_BLEND_FRAG
-    };
-
-    // Native Normal, Screen, Exclusion and Add have no custom shader slots.
-    uint32_t methodInd = (uint32_t)method - 1 - (method > BlendMethod::Screen) - (method > BlendMethod::Exclusion);
-    uint32_t shaderInd = RT_Blend + (uint32_t)source * BlendShaderCount + methodInd;
-
-    if (mPrograms[shaderInd]) return mPrograms[shaderInd];
-
-    const char* lumHelper = "";
-    const char* satHelper = "";
-    if (method == BlendMethod::Hue) {
-        lumHelper = BLEND_FRAG_LUM_HELPER;
-        satHelper = BLEND_FRAG_SAT_HELPER;
-    } else if ((method == BlendMethod::Saturation) || (method == BlendMethod::Color) || (method == BlendMethod::Luminosity)) {
-        lumHelper = BLEND_FRAG_LUM_HELPER;
-    }
-
-    const char* vertShader;
-    char fragShader[BLEND_TOTAL_LENGTH];
-
-    if (source == BlendSource::Scene || source == BlendSource::Image) {
-        vertShader = BLIT_VERT_SHADER;
-        const char* header = (source == BlendSource::Scene) ? BLEND_SCENE_FRAG_HEADER : BLEND_IMAGE_FRAG_HEADER;
-        snprintf(fragShader, BLEND_TOTAL_LENGTH, "%s%s%s%s", header, lumHelper, satHelper, shaderFunc[methodInd]);
-        mPrograms[shaderInd] = new GlProgram(vertShader, fragShader);
-        return mPrograms[shaderInd];
-    }
-
-    vertShader = COLOR_VERT_SHADER;
-    const char* gradientUniforms = "";
-    switch (source) {
-        case BlendSource::Solid:
-            snprintf(fragShader, BLEND_TOTAL_LENGTH, "%s%s%s%s",
-                     BLEND_SHAPE_SOLID_FRAG_HEADER,
-                     lumHelper,
-                     satHelper,
-                     shaderFunc[methodInd]);
-            break;
-        case BlendSource::LinearGradient:
-            vertShader = STR_GRADIENT_VERT_BODY;
-            gradientUniforms = STR_LINEAR_GRADIENT_BLOCK;
-            snprintf(fragShader, BLEND_TOTAL_LENGTH, "%s%s%s%s%s%s%s%s",
-                     STR_GRADIENT_FRAG_COMMON_VARIABLES,
-                     gradientUniforms,
-                     STR_GRADIENT_FRAG_COMMON_FUNCTIONS,
-                     STR_LINEAR_GRADIENT_FUNCTIONS,
-                     BLEND_SHAPE_GRADIENT_FRAG_HEADER,
-                     lumHelper,
-                     satHelper,
-                     shaderFunc[methodInd]);
-            break;
-        case BlendSource::RadialGradient:
-            vertShader = STR_GRADIENT_VERT_BODY;
-            gradientUniforms = STR_RADIAL_GRADIENT_BLOCK;
-            snprintf(fragShader, BLEND_TOTAL_LENGTH, "%s%s%s%s%s%s%s%s",
-                     STR_GRADIENT_FRAG_COMMON_VARIABLES,
-                     gradientUniforms,
-                     STR_GRADIENT_FRAG_COMMON_FUNCTIONS,
-                     STR_RADIAL_GRADIENT_FUNCTIONS,
-                     BLEND_SHAPE_GRADIENT_FRAG_HEADER,
-                     lumHelper,
-                     satHelper,
-                     shaderFunc[methodInd]);
-            break;
-        case BlendSource::ConicGradient:
-            vertShader = STR_GRADIENT_VERT_BODY;
-            gradientUniforms = STR_CONIC_GRADIENT_BLOCK;
-            snprintf(fragShader, BLEND_TOTAL_LENGTH, "%s%s%s%s%s%s%s%s",
-                     STR_GRADIENT_FRAG_COMMON_VARIABLES,
-                     gradientUniforms,
-                     STR_GRADIENT_FRAG_COMMON_FUNCTIONS,
-                     STR_CONIC_GRADIENT_FUNCTIONS,
-                     BLEND_SHAPE_GRADIENT_FRAG_HEADER,
-                     lumHelper,
-                     satHelper,
-                     shaderFunc[methodInd]);
-            break;
-        default:
-            TVGERR("RENDERER", "Unsupported blend source! = %d", (int)source);
-            break;
-    }
-
-    mPrograms[shaderInd] = new GlProgram(vertShader, fragShader, gradientUniforms);
-    return mPrograms[shaderInd];
 }
 
 
@@ -817,20 +638,7 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
         // mask is pushed first
         auto maskPass = mRenderPassStack.pick();
 
-        GlProgram* program = nullptr;
-        switch(cmp->method) {
-            case MaskMethod::Alpha: program = mPrograms[RT_MaskAlpha]; break;
-            case MaskMethod::InvAlpha: program = mPrograms[RT_MaskAlphaInv]; break;
-            case MaskMethod::Luma: program = mPrograms[RT_MaskLuma]; break;
-            case MaskMethod::InvLuma: program = mPrograms[RT_MaskLumaInv]; break;
-            case MaskMethod::Add: program = mPrograms[RT_MaskAdd]; break;
-            case MaskMethod::Subtract: program = mPrograms[RT_MaskSub]; break;
-            case MaskMethod::Intersect: program = mPrograms[RT_MaskIntersect]; break;
-            case MaskMethod::Difference: program = mPrograms[RT_MaskDifference]; break;
-            case MaskMethod::Lighten: program = mPrograms[RT_MaskLighten]; break;
-            case MaskMethod::Darken: program = mPrograms[RT_MaskDarken]; break;
-            default: break;
-        }
+        auto program = mPrograms.mask(cmp->method);
         if (program && !selfPass->isEmpty() && !maskPass->isEmpty()) {
             auto prev_task = maskPass->endRenderPass<GlComposeTask>(nullptr, currentPass()->getFboId());
             prev_task->setDrawDepth(currentPass()->nextDrawDepth());
@@ -864,7 +672,7 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
 #endif
             uint32_t info[4] = {cmp->opacity, 0, 0, 0};
 
-            auto program = getBlendProgram(glCmp->blendMethod, BlendSource::Scene);
+            auto program = mPrograms.blend(glCmp->blendMethod, GlBlendSource::Scene);
             auto task = renderPass->endRenderPass<GlSceneBlendTask>(program, currentPass()->getFboId());
             task->srcFbo = currentPass()->fbo;
             task->dstCopyFbo = dstCopyFbo;
@@ -893,7 +701,7 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
     } else {
         auto renderPass = mRenderPassStack.pick();
         if (!renderPass->isEmpty()) {
-            auto task = renderPass->endRenderPass<GlDrawBlitTask>(mPrograms[RT_Image], currentPass()->getFboId());
+            auto task = renderPass->endRenderPass<GlDrawBlitTask>(mPrograms[GlPrograms::Image], currentPass()->getFboId());
             task->blendMethod = glCmp->blendMethod;
             task->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
             prepareCmpTask(task, glCmp->bbox, renderPass->getFboWidth(), renderPass->getFboHeight());
@@ -994,7 +802,7 @@ bool GlRenderer::sync()
     mStateCache.enable(GL_DEPTH_TEST);
     mStateCache.depthFunc(GL_GREATER);
 
-    auto task = mRenderPassStack.first()->endRenderPass<GlBlitTask>(mPrograms[RT_Blit], mTargetFboId);
+    auto task = mRenderPassStack.first()->endRenderPass<GlBlitTask>(mPrograms[GlPrograms::Blit], mTargetFboId);
 
     prepareBlitTask(task);
 
@@ -1056,7 +864,7 @@ bool GlRenderer::preRender()
 
     currentContext();
     if (!textures.flushPreprocess(mStateCache, mTargetFboId)) return false;
-    if (mPrograms.empty()) initShaders();
+    mPrograms.init();
     mRenderPassStack.push(new GlRenderPass(&mRootTarget));
 
     return true;
@@ -1190,7 +998,7 @@ bool GlRenderer::renderImage(void* data)
 
     if (!image->clips.empty()) drawClip(image->clips, bbox);
 
-    auto task = new GlRenderTask(mPrograms[RT_Image], nativeBlend ? mBlendMethod : BlendMethod::Normal);
+    auto task = new GlRenderTask(mPrograms[GlPrograms::Image], nativeBlend ? mBlendMethod : BlendMethod::Normal);
     task->setDrawDepth(drawDepth);
     image->geometry.draw(task, &mGpuBuffer, RenderUpdateFlag::Image);
 
@@ -1218,7 +1026,7 @@ bool GlRenderer::renderImage(void* data)
     currentPass()->addRenderTask(task);
 
     if (complexBlend) {
-        auto task = new GlRenderTask(mPrograms[RT_Stencil]);
+        auto task = new GlRenderTask(mPrograms[GlPrograms::Stencil]);
         image->geometry.draw(task, &mGpuBuffer, RenderUpdateFlag::Image);
         endBlendingCompose(task);
     }

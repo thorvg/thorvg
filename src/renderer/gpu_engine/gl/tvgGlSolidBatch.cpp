@@ -33,7 +33,7 @@ void GlSolidBatch::draw(GlRenderer& renderer, GlShape& shape, const RenderColor&
     batchColor.a = MULTIPLY(color.a, shape.opacity);
     DrawData data = {
         &shape.geometry,
-        renderer.mPrograms[GlRenderer::RT_Color],
+        renderer.mPrograms[GlPrograms::Color],
         RenderUpdateFlag::Color,
         batchColor,
         0,
@@ -46,7 +46,7 @@ void GlSolidBatch::draw(GlRenderer& renderer, GlImage& image, int32_t depth, con
 {
     DrawData data = {
         &image.geometry,
-        renderer.mPrograms[GlRenderer::RT_Image],
+        renderer.mPrograms[GlPrograms::Image],
         RenderUpdateFlag::Image,
         {},
         image.texId,
