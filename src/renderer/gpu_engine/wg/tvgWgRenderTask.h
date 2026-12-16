@@ -51,11 +51,10 @@ struct WgPaintTask : WgRenderTask
 struct WgBatchTask : WgRenderTask
 {
     Array<WgShape*> shapes;
-    WgSolidBatchRange solidRange;
-    WgStencilBatchRange stencilRange;
-    bool stencilBatch{};
+    WgShapeBatchRange range;
 
-    WgBatchTask(WgShape* first, WgShape* second, bool stencilBatch);
+    WgBatchTask(WgShape* first);
+    void append(WgShape* shape, const GpuBatchScheduler::Slot& slot);
     void stage(WgCompositor& compositor) override;
     void run(WgContext& context, WgCompositor& compositor) override;
 };
@@ -65,7 +64,8 @@ struct WgImageBatchTask : WgRenderTask
     Array<WgImage*> images;
     WgImageBatchRange range;
 
-    WgImageBatchTask(WgImage* first, WgImage* second);
+    WgImageBatchTask(WgImage* first);
+    void append(WgImage* image, const GpuBatchScheduler::Slot& slot);
     void stage(WgCompositor& compositor) override;
     void run(WgContext& context, WgCompositor& compositor) override;
 };
@@ -86,8 +86,14 @@ struct WgSceneTask : WgRenderTask
 
     WgSceneTask(WgRenderTarget* renderTarget, WgCompose* compose, WgSceneTask* parent) :
         parent(parent), targetState{renderTarget, compose->aabb}, compose(compose) {}
+    ~WgSceneTask() override;
+    void add(WgShape* shape, BlendMethod blend, GpuBatchScheduler& scheduler);
+    void add(WgImage* image, BlendMethod blend, GpuBatchScheduler& scheduler);
     void stage(WgCompositor& compositor) override;
     void run(WgContext& context, WgCompositor& compositor) override;
+
+private:
+    void add(WgPaint* paint, GpuBatch& batch, GpuBatchScheduler& scheduler);
     void runChildren(WgContext& context, WgCompositor& compositor);
     void runEffect(WgContext& context, WgCompositor& compositor, const RenderEffect* effect);
 };

@@ -22,10 +22,12 @@
  */
 
 #include <cassert>
+#include <cmath>
 #include <algorithm>
 #include "tvgCommon.h"
 #include "tvgMath.h"
 #include "tvgWgTessellator.h"
+#include "tvgGpuCommon.h"
 #include "tvgGpuTessellator.h"
 #include "tvgWgTextureMgr.h"
 #include "tvgWgShaderTypes.h"
@@ -107,6 +109,19 @@ void WgPaint::assign(const Array<RenderData>& clips)
 {
     // trick: RenderData == WgPaint*, just copy it.
     this->clips = *((Array<WgPaint*>*)&clips);
+}
+
+RenderRegion WgPaint::clippedBounds() const
+{
+    if (!std::isfinite(bbox.min.x) || !std::isfinite(bbox.min.y) || !std::isfinite(bbox.max.x) || !std::isfinite(bbox.max.y)) return {};
+
+    // Clip before rounding so even very large coordinates fit in int32_t.
+    auto xMin = std::max<double>(double(bbox.min.x), viewport.xMin);
+    auto yMin = std::max<double>(double(bbox.min.y), viewport.yMin);
+    auto xMax = std::min<double>(double(bbox.max.x), viewport.xMax);
+    auto yMax = std::min<double>(double(bbox.max.y), viewport.yMax);
+    if (xMax <= xMin || yMax <= yMin) return {};
+    return {int32_t(floor(xMin)), int32_t(floor(yMin)), int32_t(ceil(xMax)), int32_t(ceil(yMax))};
 }
 
 //***********************************************************************
@@ -228,7 +243,7 @@ void WgShape::release(WgContext& context)
     reset();
     stroke.setting.release(context);
     shape.setting.release(context);
-};
+}
 
 //***********************************************************************
 // WgImage
@@ -236,7 +251,7 @@ void WgShape::release(WgContext& context)
 
 void WgImage::update(const RenderSurface* surface, const Matrix& transform)
 {
-    mesh.imageBox(surface->w, surface->h, transform);
+    bbox = mesh.imageBox(surface->w, surface->h, transform);
 }
 
 void WgImage::setup(WGPUTexture texture, WGPUBindGroup bindGroup, const RenderSurface* surface, FilterMethod filter, uint16_t stamp)
@@ -385,36 +400,12 @@ void WgStageBufferUniformBase::releaseBindGroups(WgContext& context)
     bbuffer.clear();
 }
 
-void WgStageBufferGeometry::append(WgMesh* meshData)
+void WgStageBufferGeometry::append(WgMesh* mesh)
 {
-    assert(meshData);
-    uint32_t vsize = meshData->vbuffer.count * sizeof(meshData->vbuffer[0]);
-    uint32_t tsize = meshData->tbuffer.count * sizeof(meshData->tbuffer[0]);
-    uint32_t isize = meshData->ibuffer.count * sizeof(meshData->ibuffer[0]);
-    // append vertex data
-    if (vbuffer.reserved < vbuffer.count + vsize)
-        vbuffer.grow(std::max(vsize, vbuffer.reserved));
-    if (meshData->vbuffer.count > 0) {
-        meshData->voffset = vbuffer.count;
-        memcpy(vbuffer.data + vbuffer.count, meshData->vbuffer.data, vsize);
-        vbuffer.count += vsize;
-    }
-    // append tex coords data
-    if (vbuffer.reserved < vbuffer.count + tsize)
-        vbuffer.grow(std::max(tsize, vbuffer.reserved));
-    if (meshData->tbuffer.count > 0) {
-        meshData->toffset = vbuffer.count;
-        memcpy(vbuffer.data + vbuffer.count, meshData->tbuffer.data, tsize);
-        vbuffer.count += tsize;
-    }
-    // append index data
-    if (ibuffer.reserved < ibuffer.count + isize)
-        ibuffer.grow(std::max(isize, ibuffer.reserved));
-    if (meshData->ibuffer.count > 0) {
-        meshData->ioffset = ibuffer.count;
-        memcpy(ibuffer.data + ibuffer.count, meshData->ibuffer.data, isize);
-        ibuffer.count += isize;
-    }
+    if (mesh->invalid()) return;
+    mesh->voffset = gpuPush(vbuffer, mesh->vbuffer.data, mesh->vbuffer.count * sizeof(Point));
+    if (!mesh->tbuffer.empty()) mesh->toffset = gpuPush(vbuffer, mesh->tbuffer.data, mesh->tbuffer.count * sizeof(Point));
+    mesh->ioffset = gpuPush(ibuffer, mesh->ibuffer.data, mesh->ibuffer.count * sizeof(uint32_t));
 }
 
 void WgStageBufferGeometry::append(WgShape* renderShape)
@@ -430,120 +421,24 @@ void WgStageBufferGeometry::append(WgImage* renderPicture)
     append(&renderPicture->mesh);
 }
 
-void WgStageBufferGeometry::appendSolidBatch(const Array<WgShape*>& renderShapes, WgStageBufferSolidColor& colors, WgSolidBatchRange& range)
-{
-    appendBatch(renderShapes, range, false);
-    if (colors.vbuffer.reserved < colors.vbuffer.count + range.vertexCount)
-        colors.vbuffer.grow(std::max(range.vertexCount, colors.vbuffer.reserved));
-    range.colorOffset = colors.vbuffer.count * sizeof(RenderColor);
-
-    for (auto& shape : renderShapes) {
-        const auto& mesh = shape->shape.mesh;
-        colors.appendRepeated(shape->shape.solid.packedColor(), mesh.vbuffer.count);
-    }
-}
-
-void WgStageBufferGeometry::appendBatch(const Array<WgShape*>& renderShapes, WgGeometryRange& range, bool cover)
-{
-    assert(renderShapes.count > 1);
-
-    uint32_t vertexCount = 0;
-    uint32_t indexCount = 0;
-    for (auto& p : renderShapes) {
-        const auto& mesh = cover ? p->bboxMesh : p->shape.mesh;
-        vertexCount += mesh.vbuffer.count;
-        indexCount += mesh.ibuffer.count;
-    }
-
-    const uint32_t vertexBytes = vertexCount * sizeof(Point);
-    const uint32_t indexBytes = indexCount * sizeof(uint32_t);
-
-    if (vbuffer.reserved < vbuffer.count + vertexBytes)
-        vbuffer.grow(std::max(vertexBytes, vbuffer.reserved));
-    if (ibuffer.reserved < ibuffer.count + indexBytes)
-        ibuffer.grow(std::max(indexBytes, ibuffer.reserved));
-
-    range.vertexOffset = vbuffer.count;
-    range.indexOffset = ibuffer.count;
-    range.vertexCount = vertexCount;
-    range.indexCount = indexCount;
-
-    uint32_t baseVertex = 0;
-    auto vertexDst = vbuffer.data + vbuffer.count;
-    auto indexDst = ibuffer.data + ibuffer.count;
-    for (auto& p : renderShapes) {
-        const auto& mesh = cover ? p->bboxMesh : p->shape.mesh;
-        const uint32_t meshVertexBytes = mesh.vbuffer.count * sizeof(Point);
-        memcpy(vertexDst, mesh.vbuffer.data, meshVertexBytes);
-        vertexDst += meshVertexBytes;
-
-        for (uint32_t i = 0; i < mesh.ibuffer.count; ++i) {
-            const auto index = mesh.ibuffer[i] + baseVertex;
-            memcpy(indexDst, &index, sizeof(index));
-            indexDst += sizeof(index);
-        }
-
-        baseVertex += mesh.vbuffer.count;
-    }
-    vbuffer.count += vertexBytes;
-    ibuffer.count += indexBytes;
-}
-
-void WgStageBufferGeometry::appendStencilBatch(const Array<WgShape*>& renderShapes, WgStencilBatchRange& range)
-{
-    appendBatch(renderShapes, range.stencil, false);
-    appendBatch(renderShapes, range.cover, true);
-}
-
 void WgStageBufferGeometry::appendImageBatch(const Array<WgImage*>& renderImages, WgImageBatchRange& range)
 {
     assert(renderImages.count > 1);
 
-    uint32_t vertexCount = 0;
-    uint32_t indexCount = 0;
-    for (auto& p : renderImages) {
-        const auto& mesh = p->mesh;
+    auto size = range.vertexCount * sizeof(Point);
+    auto vertices = static_cast<Point*>(gpuReserve(vbuffer, size * 2, range.vertexOffset));
+    auto indices = static_cast<uint32_t*>(gpuReserve(ibuffer, range.indexCount * sizeof(uint32_t), range.indexOffset));
+    auto texCoords = vertices + range.vertexCount;
+
+    auto base = 0u;
+    for (auto image : renderImages) {
+        auto& mesh = image->mesh;
         assert(mesh.vbuffer.count == mesh.tbuffer.count);
-        vertexCount += mesh.vbuffer.count;
-        indexCount += mesh.ibuffer.count;
+        gpuAppendMesh(mesh.vbuffer, mesh.ibuffer, vertices, indices, base);
+        memcpy(texCoords, mesh.tbuffer.data, mesh.tbuffer.count * sizeof(Point));
+        texCoords += mesh.tbuffer.count;
+        base += mesh.vbuffer.count;
     }
-
-    const uint32_t vertexBytes = vertexCount * sizeof(Point);
-    const uint32_t indexBytes = indexCount * sizeof(uint32_t);
-
-    if (vbuffer.reserved < vbuffer.count + vertexBytes * 2)
-        vbuffer.grow(std::max(vertexBytes * 2, vbuffer.reserved));
-    if (ibuffer.reserved < ibuffer.count + indexBytes)
-        ibuffer.grow(std::max(indexBytes, ibuffer.reserved));
-
-    range.vertexOffset = vbuffer.count;
-    range.texCoordOffset = vbuffer.count + vertexBytes;
-    range.indexOffset = ibuffer.count;
-    range.vertexCount = vertexCount;
-    range.indexCount = indexCount;
-
-    uint32_t baseVertex = 0;
-    auto vertexDst = vbuffer.data + range.vertexOffset;
-    auto texCoordDst = vbuffer.data + range.texCoordOffset;
-    auto indexDst = ibuffer.data + range.indexOffset;
-    for (auto& p : renderImages) {
-        const auto& mesh = p->mesh;
-        const uint32_t meshVertexBytes = mesh.vbuffer.count * sizeof(Point);
-        memcpy(vertexDst, mesh.vbuffer.data, meshVertexBytes);
-        memcpy(texCoordDst, mesh.tbuffer.data, meshVertexBytes);
-        vertexDst += meshVertexBytes;
-        texCoordDst += meshVertexBytes;
-
-        for (uint32_t i = 0; i < mesh.ibuffer.count; ++i) {
-            const auto index = mesh.ibuffer[i] + baseVertex;
-            memcpy(indexDst, &index, sizeof(index));
-            indexDst += sizeof(index);
-        }
-
-        baseVertex += mesh.vbuffer.count;
-    }
-    vbuffer.count += vertexBytes * 2;
-    ibuffer.count += indexBytes;
 }
 
 void WgStageBufferGeometry::release(WgContext& context)
@@ -580,16 +475,13 @@ void WgStageBufferSolidColor::clear()
     vbuffer.clear();
 }
 
-void WgStageBufferSolidColor::appendRepeated(const RenderColor& value, uint32_t count)
+RenderColor* WgStageBufferSolidColor::reserve(uint32_t count, size_t& offset)
 {
-    if (vbuffer.reserved < vbuffer.count + count) {
-        vbuffer.grow(std::max(count, vbuffer.reserved));
-    }
-    auto dst = vbuffer.data + vbuffer.count;
-    for (uint32_t i = 0; i < count; ++i) {
-        dst[i] = value;
-    }
+    if (vbuffer.reserved - vbuffer.count < count) vbuffer.grow(std::max(count, vbuffer.reserved));
+    offset = vbuffer.count * sizeof(RenderColor);
+    auto colors = vbuffer.data + vbuffer.count;
     vbuffer.count += count;
+    return colors;
 }
 
 void WgStageBufferSolidColor::flush(WgContext& context)

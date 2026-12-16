@@ -140,16 +140,15 @@ public:
     // request shapes for drawing (staging)
     void requestShape(WgShape* shape);
     void requestImage(WgImage* image);
-    void requestSolidBatch(const Array<WgShape*>& renderShapes, WgSolidBatchRange& range);
+    void requestShapeBatch(const Array<WgShape*>& renderShapes, WgShapeBatchRange& range);
     void requestImageBatch(const Array<WgImage*>& renderImages, WgImageBatchRange& range);
-    void requestStencilBatch(const Array<WgShape*>& renderShapes, WgStencilBatchRange& range);
     void requestScene(WgRenderTargetState& targetState, WgMesh& mesh, WgMesh& effectMesh, const WgRenderTargetState* dst, const WgRenderTargetState* mask, bool effects);
 
     // render shapes, images and scenes
     void renderShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
-    void renderSolidBatch(const WgSolidBatchRange& range);
+    void renderSolidBatch(const WgShapeBatchRange& range);
     void renderImageBatch(WgImage* image, const WgImageBatchRange& range);
-    void renderStencilBatch(const Array<WgShape*>& renderShapes, const WgStencilBatchRange& range);
+    void renderStencilBatch(const Array<WgShape*>& renderShapes, const WgShapeBatchRange& range);
     void renderImage(WgContext& context, WgImage* rdata, BlendMethod blendMethod);
     void renderScene(WgContext& context, WgRenderTarget* scene, WgCompose* compose, WgMesh& mesh);
     void composeScene(WgContext& context, WgRenderTarget* src, WgRenderTarget* mask, WgCompose* compose, WgMesh& mesh);
