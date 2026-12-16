@@ -56,6 +56,7 @@ struct WgPipelines
     WGPURenderPipeline scene{};
     // custom blend
     WGPURenderPipeline solidBlends[18]{};
+    WGPURenderPipeline solidBatchBlends[18]{};
     WGPURenderPipeline radialBlends[18]{};
     WGPURenderPipeline linearBlends[18]{};
     WGPURenderPipeline conicBlends[18]{};
@@ -75,7 +76,7 @@ struct WgPipelines
     WGPURenderPipeline effectTritone{};
     WGPURenderPipeline effectMotionBlur{};
 
-    WGPURenderPipeline solidBlend(WgContext& context, BlendMethod method);
+    WGPURenderPipeline solidBlend(WgContext& context, BlendMethod method, bool batch = false);
     WGPURenderPipeline radialBlend(WgContext& context, BlendMethod method);
     WGPURenderPipeline linearBlend(WgContext& context, BlendMethod method);
     WGPURenderPipeline conicBlend(WgContext& context, BlendMethod method);
