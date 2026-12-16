@@ -126,6 +126,10 @@ static inline uint64_t gpuResolveCost(const RenderRegion& region)
     return static_cast<uint64_t>(region.w()) * region.h() + 512 * 512;
 }
 
+void* gpuReserve(Array<uint8_t>& buffer, uint32_t size, uint32_t& offset);
+uint32_t gpuPush(Array<uint8_t>& buffer, const void* data, uint32_t size);
+void gpuAppendMesh(const Array<Point>& points, const Array<uint32_t>& indices, Point*& dstPoints, uint32_t*& dstIndices, uint32_t base);
+
 struct GpuBatch
 {
     enum Type : uint8_t

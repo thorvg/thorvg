@@ -20,7 +20,9 @@
  * SOFTWARE.
  */
 
+#include <algorithm>
 #include "tvgGlRenderTask.h"
+#include "tvgGlGpuBuffer.h"
 #include "tvgGlRenderPass.h"
 
 #if !defined(THORVG_GL_TARGET_GL)
@@ -36,7 +38,7 @@ static void clearColorTarget(GlStateCache& state, uint32_t width, uint32_t heigh
 /* GlRenderTask Class Implementation                                    */
 /************************************************************************/
 
-void GlRenderTask::run(GlStateCache& state)
+void GlRenderTask::draw(GlStateCache& state, const RenderRegion& scissor)
 {
     // bind shader
     state.useProgram(program->getProgramId());
@@ -55,18 +57,18 @@ void GlRenderTask::run(GlStateCache& state)
     }
 
     // setup scissor rect
-    state.scissor(viewport.sx(), viewport.sy(), viewport.sw(), viewport.sh());
+    state.scissor(scissor.sx(), scissor.sy(), scissor.sw(), scissor.sh());
 
     // setup attribute layout
     state.beginVertexLayout();
-    bool hasVertexColorLayout = false;
-    for (uint32_t i = 0; i < vertexLayout.count; i++) {
-        const auto& layout = vertexLayout[i];
+    for (auto& layout : vertexLayout) {
         assert(layout.arrayBufferId);
-        if (layout.index == 1) hasVertexColorLayout = true;
         state.setVertexAttribPointer(layout.index, layout.size, layout.type, layout.normalized, layout.stride, layout.offset, layout.arrayBufferId);
     }
-    if (useVertexColor && !hasVertexColorLayout) state.setVertexAttrib4f(1, vertexColor[0], vertexColor[1], vertexColor[2], vertexColor[3]);
+    if (useVertexColor) {
+        auto& c = vertexColor;
+        state.setVertexAttrib4f(1, c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f);
+    }
     state.endVertexLayout();
 
     // binding uniforms
@@ -110,15 +112,6 @@ void GlRenderTask::addVertexLayout(const GlVertexLayout& layout)
     vertexLayout.push(layout);
 }
 
-void GlRenderTask::setVertexColor(float r, float g, float b, float a)
-{
-    useVertexColor = true;
-    vertexColor[0] = r;
-    vertexColor[1] = g;
-    vertexColor[2] = b;
-    vertexColor[3] = a;
-}
-
 void GlRenderTask::addBindResource(const GlBindingResource& binding)
 {
     if (binding.type == GlBindingType::kUniformBuffer) {
@@ -130,6 +123,13 @@ void GlRenderTask::addBindResource(const GlBindingResource& binding)
         }
     }
     bindResources.push(binding);
+}
+
+void GlRenderTask::bindImage(GlStageBuffer& gpuBuffer, GLuint texture, uint8_t opacity, GlShaderUniform sampler)
+{
+    bindResources.reserve(2);
+    addBindResource({1, GlShaderUniformBlock::ColorInfo, gpuBuffer.getBufferId(), gpuBuffer.getImageOpacityOffset(opacity), sizeof(GlImageOpacityBlock)});
+    addBindResource({0, texture, sampler});
 }
 
 void GlRenderTask::setDrawRange(uint32_t offset, uint32_t count)
@@ -147,6 +147,57 @@ void GlRenderTask::setViewport(const RenderRegion &viewport)
     this->viewport.yMax = std::max(viewport.yMin, viewport.yMax);
 }
 
+void GlBatchTask::append(const Item& item, const GpuBatchScheduler::Slot& slot)
+{
+    items.push(item);
+    viewport = slot.bounds.region;
+    vertexCount = slot.batch.vertexCount;
+    indexCnt = slot.batch.indexCount;
+}
+
+void GlBatchTask::run(GlStateCache& state)
+{
+    // Only unclipped root images are batched. Share their scissor without
+    // widening the bounds used to detect overlapping draws.
+    draw(state, image ? first.geometry->viewport : viewport);
+}
+
+void GlBatchTask::stage(GlStageBuffer& gpuBuffer)
+{
+    if (items.empty()) {
+        first.geometry->draw(this, &gpuBuffer, image ? RenderUpdateFlag::Image : RenderUpdateFlag::Color);
+        if (!image) setVertexColor(first.color);
+        return;
+    }
+
+    uint32_t vertexOffset, colorOffset;
+    auto vertices = gpuBuffer.reserveVertex(vertexCount, vertexOffset);
+    auto indices = gpuBuffer.reserveIndex(indexCnt, indexOffset);
+    auto colors = image ? nullptr : static_cast<RenderColor*>(gpuBuffer.reserveAux(vertexCount * sizeof(RenderColor), colorOffset));
+
+    auto base = 0u;
+    auto append = [&](const Item& item) {
+        auto& fill = item.geometry->fill;
+        gpuAppendMesh(fill.vertex, fill.index, vertices, indices, base);
+        if (image) base += fill.vertex.count / 2;  // position and UV
+        else {
+            colors = std::fill_n(colors, fill.vertex.count, item.color);
+            base += fill.vertex.count;
+        }
+    };
+    append(first);
+    for (auto& item : items)
+        append(item);
+
+    auto id = gpuBuffer.getBufferId();
+    if (image) {
+        addVertexLayout({0, 2, 2 * sizeof(Point), vertexOffset, GL_FLOAT, GL_FALSE, id});
+        addVertexLayout({1, 2, 2 * sizeof(Point), vertexOffset + sizeof(Point), GL_FLOAT, GL_FALSE, id});
+    } else {
+        addVertexLayout({0, 2, sizeof(Point), vertexOffset, GL_FLOAT, GL_FALSE, id});
+        addVertexLayout({1, 4, sizeof(RenderColor), colorOffset, GL_UNSIGNED_BYTE, GL_TRUE, gpuBuffer.getAuxBufferId()});
+    }
+}
 
 /************************************************************************/
 /* GlStencilCoverTask Class Implementation                              */

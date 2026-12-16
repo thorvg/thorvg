@@ -909,6 +909,31 @@ bool gpuPointInFillMesh(const Point& p, const Point* vertices, const uint32_t* i
     return (rule == FillRule::EvenOdd) ? (winding % 2 != 0) : (winding != 0);
 }
 
+void* gpuReserve(Array<uint8_t>& buffer, uint32_t size, uint32_t& offset)
+{
+    offset = buffer.count;
+    if (buffer.reserved - offset < size) buffer.grow(std::max(size, buffer.reserved));
+    buffer.count += size;
+    return buffer.data + offset;
+}
+
+uint32_t gpuPush(Array<uint8_t>& buffer, const void* data, uint32_t size)
+{
+    if (!size) return buffer.count;
+    uint32_t offset;
+    auto dst = gpuReserve(buffer, size, offset);
+    memcpy(dst, data, size);
+    return offset;
+}
+
+void gpuAppendMesh(const Array<Point>& points, const Array<uint32_t>& indices, Point*& dstPoints, uint32_t*& dstIndices, uint32_t base)
+{
+    memcpy(dstPoints, points.data, points.count * sizeof(Point));
+    dstPoints += points.count;
+    for (auto index : indices)
+        *dstIndices++ = index + base;
+}
+
 #ifdef __EMSCRIPTEN__
 static constexpr uint32_t GPU_BATCH_REGION_MAX_COUNT = 256;
 static constexpr uint32_t GPU_BATCH_REGION_RESET_THRESHOLD = 64;

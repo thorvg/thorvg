@@ -117,7 +117,7 @@ void GlRenderer::clearDisposes()
 
     for (auto& p : mRenderPassStack) delete (p);
     mRenderPassStack.clear();
-    mSolidBatch.clear();
+    mScheduler.clear();
     mStencilCoverBatch.clear();
 }
 
@@ -194,16 +194,11 @@ static Matrix _viewMatrix(const GlGeometry& geometry, const Matrix& viewMatrix, 
     return viewMatrix;
 }
 
-static bool _nativeBlend(BlendMethod method)
-{
-    return method == BlendMethod::Normal || method == BlendMethod::Screen || method == BlendMethod::Exclusion || method == BlendMethod::Add;
-}
-
 GlRenderTask* GlRenderer::createPrimitiveTask(GlPrograms::Type type, GlBlendSource source, const RenderRegion& viewRegion, GlRenderTarget*& dstCopyFbo)
 {
     dstCopyFbo = nullptr;
 
-    if (_nativeBlend(mBlendMethod)) return new GlRenderTask(mPrograms[type], mBlendMethod);
+    if (gpuNativeBlend(mBlendMethod)) return new GlRenderTask(mPrograms[type], mBlendMethod);
 
     if (mBlendPool.empty()) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
 #if defined(THORVG_GL_TARGET_GL)
@@ -255,12 +250,12 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
     auto viewRegion = viewportRegion(vp, bbox);
     auto stencilMode = shape.geometry.stencilMode(flag);
 
-    if (!stroke && _nativeBlend(mBlendMethod) && stencilMode == GlStencilMode::None && shape.clips.empty()) {
-        mSolidBatch.draw(*this, shape, c, depth, viewRegion, viewportRegion(vp, viewBounds));
+    if (!stroke && gpuNativeBlend(mBlendMethod) && stencilMode == GlStencilMode::None && shape.clips.empty()) {
+        auto color = c;
+        color.a = MULTIPLY(c.a, shape.opacity);
+        currentPass()->addSolid(shape.geometry, color, mBlendMethod, depth, viewRegion, viewportRegion(vp, viewBounds));
         return;
     }
-
-    if (!shape.clips.empty()) mSolidBatch.clear();
 
     GlRenderTarget* dstCopyFbo = nullptr;
     auto task = createPrimitiveTask(GlPrograms::Color, GlBlendSource::Solid, viewRegion, dstCopyFbo);
@@ -285,7 +280,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
         stencilMode = GlStencilMode::None;
     }
 
-    if (stencilMode == GlStencilMode::None) task->setVertexColor(color.r / 255.f, color.g / 255.f, color.b / 255.f, color.a / 255.f);
+    if (stencilMode == GlStencilMode::None) task->setVertexColor(color);
     task->setViewport(viewRegion);
 
     auto preparation = mStencilCoverBatch.prepare(*this, task, shape, flag, stencilMode, &color, viewBounds);
@@ -491,7 +486,7 @@ GlRenderPass* GlRenderer::currentPass()
 
 bool GlRenderer::beginComplexBlending(const RenderRegion& vp, RenderRegion bounds)
 {
-    if (_nativeBlend(mBlendMethod) || vp.invalid()) return false;
+    if (gpuNativeBlend(mBlendMethod) || vp.invalid()) return false;
 
     bounds.intersect(vp);
     if (bounds.invalid()) return false;
@@ -500,7 +495,7 @@ bool GlRenderer::beginComplexBlending(const RenderRegion& vp, RenderRegion bound
 
     auto blendFbo = mBlendPool[0]->getRenderTarget(bounds);
 
-    mRenderPassStack.push(new GlRenderPass(blendFbo));
+    mRenderPassStack.push(new GlRenderPass(blendFbo, mPrograms, mGpuBuffer, mScheduler));
 
     return true;
 }
@@ -660,7 +655,7 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
         }
         delete(selfPass);
         delete(maskPass);
-    } else if (!_nativeBlend(glCmp->blendMethod)) {
+    } else if (!gpuNativeBlend(glCmp->blendMethod)) {
         auto renderPass = mRenderPassStack.pick();
         if (!renderPass->isEmpty()) {
             if (mBlendPool.count < 1) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
@@ -865,7 +860,7 @@ bool GlRenderer::preRender()
     currentContext();
     if (!textures.flushPreprocess(mStateCache, mTargetFboId)) return false;
     mPrograms.init();
-    mRenderPassStack.push(new GlRenderPass(&mRootTarget));
+    mRenderPassStack.push(new GlRenderPass(&mRootTarget, mPrograms, mGpuBuffer, mScheduler));
 
     return true;
 }
@@ -898,11 +893,12 @@ bool GlRenderer::beginComposite(RenderCompositor* cmp, MaskMethod method, uint8_
     glCmp->opacity = opacity;
     glCmp->blendMethod = mBlendMethod;
 
+    mScheduler.reset();
     uint32_t index = mRenderPassStack.count - 1;
     if (index >= mComposePool.count) mComposePool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
 
-    if (glCmp->bbox.valid()) mRenderPassStack.push(new GlRenderPass(mComposePool[index]->getRenderTarget(glCmp->bbox)));
-    else mRenderPassStack.push(new GlRenderPass(nullptr));
+    auto target = glCmp->bbox.valid() ? mComposePool[index]->getRenderTarget(glCmp->bbox) : nullptr;
+    mRenderPassStack.push(new GlRenderPass(target, mPrograms, mGpuBuffer, mScheduler));
 
     return true;
 }
@@ -914,6 +910,7 @@ bool GlRenderer::endComposite(RenderCompositor* cmp)
     if (mComposeStack.last() != cmp) return false;
 
     // end current render pass;
+    mScheduler.reset();
     auto curCmp = mComposeStack.pick();
     endRenderPass(curCmp);
     delete(curCmp);
@@ -989,10 +986,10 @@ bool GlRenderer::renderImage(void* data)
 
     auto drawDepth = currentPass()->nextDrawDepth();
 
-    auto nativeBlend = _nativeBlend(mBlendMethod);
+    auto nativeBlend = gpuNativeBlend(mBlendMethod);
     if (currentPass()->fbo == &mRootTarget && nativeBlend && image->clips.empty() && image->geometry.viewport == vp) {
-        auto viewRegion = viewportRegion(vp, bbox);
-        mSolidBatch.draw(*this, *image, drawDepth, viewRegion, viewRegion);
+        auto bounds = RenderRegion::intersect(image->geometry.bounds(), bbox);
+        if (bounds.valid()) currentPass()->addImage(*image, mBlendMethod, drawDepth, viewportRegion(vp, bounds));
         return true;
     }
 

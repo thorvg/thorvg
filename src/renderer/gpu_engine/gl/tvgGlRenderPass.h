@@ -30,13 +30,14 @@
 
 struct GlRenderPass
 {
-    GlRenderPass(GlRenderTarget* fbo);
-    GlRenderPass(GlRenderPass&& other);
+    GlRenderPass(GlRenderTarget* fbo, GlPrograms& programs, GlStageBuffer& gpuBuffer, GpuBatchScheduler& scheduler);
+    GlRenderPass(const GlRenderPass&) = delete;
     ~GlRenderPass();
 
     void addRenderTask(GlRenderTask* task);
+    void addSolid(const GlGeometry& geometry, const RenderColor& color, BlendMethod blend, int32_t depth, const RenderRegion& bounds, const RenderRegion& viewport);
+    void addImage(const GlImage& image, BlendMethod blend, int32_t depth, const RenderRegion& bounds);
 
-    GlRenderTask* takeLastTask() { return mTasks.empty() ? nullptr : mTasks.pick(); }
     bool isEmpty() const { return fbo == nullptr; }
     GlRenderTask* lastTask() const { return mTasks.empty() ? nullptr : mTasks.last(); }
     GLuint getFboId() { return fbo->fbo; }
@@ -54,6 +55,7 @@ struct GlRenderPass
         int32_t maxDepth = mDrawDepth + 1;
 
         for (uint32_t i = 0; i < mTasks.count; i++) {
+            mTasks[i]->stage(mGpuBuffer);
             mTasks[i]->normalizeDrawDepth(maxDepth);
         }
 
@@ -66,6 +68,11 @@ struct GlRenderPass
     GlRenderTarget* fbo;
 
 private:
+    void addBatch(GpuBatch& batch, const GlBatchTask::Item& item, int32_t depth, const RenderRegion& bounds);
+
+    GlPrograms& mPrograms;
+    GlStageBuffer& mGpuBuffer;
+    GpuBatchScheduler& mScheduler;
     Array<GlRenderTask*> mTasks = {};
     int32_t mDrawDepth = 0;
     Matrix mViewMatrix = {};

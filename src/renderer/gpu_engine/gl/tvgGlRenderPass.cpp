@@ -36,20 +36,10 @@ static Matrix _viewMatrix(const RenderRegion& vp)
     return mvp * postMatrix;
 }
 
-GlRenderPass::GlRenderPass(GlRenderTarget* fbo) :
-    fbo(fbo), mTasks(), mDrawDepth(0), mViewMatrix(tvg::identity())
+GlRenderPass::GlRenderPass(GlRenderTarget* fbo, GlPrograms& programs, GlStageBuffer& gpuBuffer, GpuBatchScheduler& scheduler) :
+    fbo(fbo), mPrograms(programs), mGpuBuffer(gpuBuffer), mScheduler(scheduler), mViewMatrix(tvg::identity())
 {
     if (fbo) mViewMatrix = _viewMatrix(fbo->viewport);
-}
-
-GlRenderPass::GlRenderPass(GlRenderPass&& other) :
-    fbo(other.fbo), mTasks(), mDrawDepth(0), mViewMatrix(other.mViewMatrix)
-{
-    mTasks.push(other.mTasks);
-
-    other.mTasks.clear();
-
-    mDrawDepth = other.mDrawDepth;
 }
 
 GlRenderPass::~GlRenderPass()
@@ -64,4 +54,44 @@ GlRenderPass::~GlRenderPass()
 void GlRenderPass::addRenderTask(GlRenderTask* task)
 {
     mTasks.push(task);
+}
+
+void GlRenderPass::addSolid(const GlGeometry& geometry, const RenderColor& color, BlendMethod blend, int32_t depth, const RenderRegion& bounds, const RenderRegion& viewport)
+{
+    GpuBatch batch;
+    batch.type = GpuBatch::Solid;
+    batch.blend = blend;
+    batch.viewport = viewport;
+    addBatch(batch, {&geometry, color}, depth, bounds);
+}
+
+void GlRenderPass::addImage(const GlImage& image, BlendMethod blend, int32_t depth, const RenderRegion& bounds)
+{
+    GpuBatch batch;
+    batch.type = GpuBatch::Image;
+    batch.blend = blend;
+    batch.viewport = getViewport();
+    batch.resource = image.texId;
+    batch.opacity = image.opacity;
+    addBatch(batch, {&image.geometry, {}}, depth, bounds);
+}
+
+void GlRenderPass::addBatch(GpuBatch& batch, const GlBatchTask::Item& item, int32_t depth, const RenderRegion& bounds)
+{
+    batch.vertexCount = item.geometry->fill.vertex.count;
+    batch.indexCount = item.geometry->fill.index.count;
+
+    GlBatchTask* task;
+    if (auto slot = mScheduler.schedule(mTasks.count, batch, bounds)) {
+        task = static_cast<GlBatchTask*>(mTasks[slot->index]);
+        task->append(item, *slot);
+    } else {
+        auto program = mPrograms[batch.type == GpuBatch::Image ? GlPrograms::Image : GlPrograms::Color];
+        task = new GlBatchTask(program, batch, item);
+        task->setViewMatrix(mViewMatrix);
+        task->viewport = bounds;
+        if (batch.type == GpuBatch::Image) task->bindImage(mGpuBuffer, static_cast<GLuint>(batch.resource), batch.opacity);
+        mTasks.push(task);
+    }
+    task->setDrawDepth(depth);
 }
