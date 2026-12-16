@@ -26,6 +26,11 @@ option('threads',
    value: true,
    description: 'Enable the multi-threading task scheduler in thorvg')
 
+option('allocator',
+   type: 'boolean',
+   value: false,
+   description: 'Enable custom memory allocation for ThorVG')
+
 option('simd',
    type: 'boolean',
    value: true,
