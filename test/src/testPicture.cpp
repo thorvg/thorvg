@@ -252,6 +252,44 @@ TEST_CASE("Load SVG Data", "[tvgPicture]")
     Paint::rel(picture);
 }
 
+TEST_CASE("Load SVG Text White Space", "[tvgPicture]")
+{
+    static const char* svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">"
+                             "<text x=\"0\" y=\"10\">  foo <tspan fill=\"red\">bar</tspan>  baz  </text>"
+                             "<text x=\"0\" y=\"20\">a<tspan dy=\"-5\">b  </tspan>  c</text>"
+                             "<text x=\"0\" y=\"30\">x <tspan fill=\"red\"> y </tspan></text>"
+                             "<text x=\"0\" y=\"40\" xml:space=\"preserve\">p <tspan fill=\"red\"> q</tspan></text>"
+                             "</svg>";
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        REQUIRE(Text::load(TEST_DIR "/PublicSans-Regular.ttf") == Result::Success);
+
+        auto picture = Picture::gen();
+        REQUIRE(picture);
+        REQUIRE(picture->load(svg, strlen(svg), "svg") == Result::Success);
+
+        string runs;
+        auto f = [](const tvg::Paint* paint, void* data) -> bool {
+            if (paint->type() == Type::Text) {
+                auto runs = static_cast<string*>(data);
+                *runs += '[';
+                *runs += static_cast<const Text*>(paint)->text();
+                *runs += ']';
+            }
+            return true;
+        };
+        auto accessor = unique_ptr<Accessor>(Accessor::gen());
+        REQUIRE(accessor->set(picture, f, &runs) == Result::Success);
+
+        // white space collapses across runs; only the element's own ends are trimmed
+        REQUIRE(runs == "[foo ][bar][ baz][a][b ][c][x ][y][p ][ q]");
+
+        Paint::rel(picture);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
 #endif
 
 #ifdef THORVG_PNG_LOADER_SUPPORT
