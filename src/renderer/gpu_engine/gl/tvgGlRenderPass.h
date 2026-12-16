@@ -48,7 +48,6 @@ struct GlRenderPass
     const Matrix& getViewMatrix() const { return mViewMatrix; }
     Matrix getViewMatrix(const GlGeometry& geometry, RenderUpdateFlag flag) const;
     int nextDrawDepth() { return ++mDrawDepth; }
-    void setDrawDepth(int32_t depth) { mDrawDepth = depth; }
 
     template<class T>
     T* endRenderPass(GlProgram* program, GLuint targetFbo)

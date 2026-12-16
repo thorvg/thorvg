@@ -166,11 +166,16 @@ WGPURenderPipeline WgPipelines::createBlendPipeline(
         depthStencilState, multisampleState);
 }
 
-WGPURenderPipeline WgPipelines::solidBlend(WgContext& context, BlendMethod method)
+WGPURenderPipeline WgPipelines::solidBlend(WgContext& context, BlendMethod method, bool batch)
 {
-    auto index = (uint32_t)method;
-    if (!solidBlends[index]) solidBlends[index] = createBlendPipeline(context, "The render pipeline solid blend", shaderSolid, shaderSolidBlend, "The shader blend solid", cShaderSrc_Solid_Blend, method, layoutSolid, layoutSolidBlend, vertexBufferLayoutsSolid, 3, WGPUCompareFunction_NotEqual);
-    return solidBlends[index];
+    auto index = static_cast<uint32_t>(method);
+    auto& pipeline = batch ? solidBatchBlends[index] : solidBlends[index];
+    if (!pipeline) {
+        auto layouts = batch ? vertexBufferLayoutsSolidBatch : vertexBufferLayoutsSolid;
+        auto compare = batch ? WGPUCompareFunction_Always : WGPUCompareFunction_NotEqual;
+        pipeline = createBlendPipeline(context, "The render pipeline solid blend", shaderSolid, shaderSolidBlend, "The shader blend solid", cShaderSrc_Solid_Blend, method, layoutSolid, layoutSolidBlend, layouts, 3, compare);
+    }
+    return pipeline;
 }
 
 WGPURenderPipeline WgPipelines::radialBlend(WgContext& context, BlendMethod method)
@@ -506,6 +511,7 @@ void WgPipelines::releaseGraphicHandles(WgContext& context)
         releaseRenderPipeline(linearBlends[i]);
         releaseRenderPipeline(radialBlends[i]);
         releaseRenderPipeline(solidBlends[i]);
+        releaseRenderPipeline(solidBatchBlends[i]);
     }
     // pipelines normal blend
     for (auto& pipeline : strokeClip)
