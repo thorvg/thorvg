@@ -40,6 +40,7 @@ namespace tvg
 
 struct TaskQueue
 {
+    thread                   worker;
     Inlist<Task>             taskDeque;
     mutex                    mtx;
     condition_variable       ready;
@@ -103,21 +104,18 @@ struct TaskQueue
 
 struct TaskSchedulerImpl
 {
-    Array<thread*>                 threads;
     Array<TaskQueue*>              taskQueues;
     atomic<uint32_t>               idx{0};
 
     TaskSchedulerImpl(uint32_t threadCnt)
     {
-        threads.reserve(threadCnt);
         taskQueues.reserve(threadCnt);
 
         for (uint32_t i = 0; i < threadCnt; ++i) {
             taskQueues.push(new TaskQueue);
-            threads.push(new thread);
         }
         for (uint32_t i = 0; i < threadCnt; ++i) {
-            *threads.data[i] = thread([&, i] { run(i); });
+            taskQueues[i]->worker = thread([&, i] { run(i); });
         }
     }
 
@@ -126,9 +124,8 @@ struct TaskSchedulerImpl
         for (auto& p : taskQueues) {
             p->complete();
         }
-        for (auto& p : threads) {
-            p->join();
-            delete (p);
+        for (auto& p : taskQueues) {
+            p->worker.join();
         }
         for (auto& p : taskQueues) {
             delete (p);
@@ -160,8 +157,8 @@ struct TaskSchedulerImpl
         while (true) {
             auto success = false;
             // try to steal a task for load balancing
-            for (uint32_t x = 0; x < threads.count; ++x) {
-                if (taskQueues[(i + x) % threads.count]->tryPop(&task)) {
+            for (uint32_t x = 0; x < taskQueues.count; ++x) {
+                if (taskQueues[(i + x) % taskQueues.count]->tryPop(&task)) {
                     success = true;
                     break;
                 }
@@ -183,13 +180,13 @@ struct TaskSchedulerImpl
 
     void request(Task* task)
     {
-        if (threads.empty()) task->run(0);        // sync
+        if (taskQueues.empty()) task->run(0);        // sync
         else if (task->prepare()) enqueue(task);  // async
     }
 
     uint32_t threadCnt()
     {
-        return threads.count;
+        return taskQueues.count;
     }
 };
 

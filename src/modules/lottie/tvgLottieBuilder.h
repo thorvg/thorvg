@@ -98,7 +98,7 @@ struct RenderContext
     ~RenderContext()
     {
         propagator->unref(false);
-        delete(transform);
+        tvg::free(transform);
         delete (modifiers);
     }
 
@@ -138,7 +138,7 @@ struct RenderContext
         }
 
         if (rhs.transform) {
-            transform = new Matrix;
+            transform = tvg::malloc<Matrix>(sizeof(Matrix));
             *transform = *rhs.transform;
         }
     }
