@@ -1,4 +1,5 @@
 source_file = [
+   'tvgAllocator.h',
    'tvgArray.h',
    'tvgCommon.h',
    'tvgColor.h',
@@ -9,6 +10,7 @@ source_file = [
    'tvgMap.h',
    'tvgMath.h',
    'tvgStr.h',
+   'tvgAllocator.cpp',
    'tvgArray.cpp',
    'tvgCompressor.cpp',
    'tvgMath.cpp',

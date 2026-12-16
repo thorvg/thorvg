@@ -20,6 +20,11 @@ if get_option('threads')
   config_h.set10('THORVG_THREAD_SUPPORT', true)
 endif
 
+# Allocator
+if get_option('allocator')
+  config_h.set10('THORVG_ALLOCATOR_SUPPORT', true)
+endif
+
 # Engines
 all_engines = get_option('engines').contains('all')
 
@@ -187,6 +192,7 @@ summary(
     'Prefix': get_option('prefix'),
     'File I/O': get_option('file'),
     'Multi-Tasking': get_option('threads'),
+    'Custom Allocator': get_option('allocator'),
     'Partial Rendering': get_option('partial'),
     'SIMD': simd_type,
     'Log Message': get_option('log'),
