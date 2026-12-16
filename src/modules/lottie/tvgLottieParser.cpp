@@ -1055,10 +1055,10 @@ void LottieParser::parseFontData(LottieFont* font, const char* data)
     if (!strncmp(data, "data:font/", sizeof("data:font/") - 1)) {
         data += sizeof("data:font/") - 1;
         if (!strncasecmp(data, TTF, 3)) {
-            font->mime = strdup(TTF);
+            font->mime = tvg::duplicate(TTF);
             data += 3;
         } else if (!strncasecmp(data, OTF, 3)) {
-            font->mime = strdup(OTF);
+            font->mime = tvg::duplicate(OTF);
             data += 3;
         } else {
             TVGLOG("LOTTIE", "Not support the current font type!");
@@ -1608,8 +1608,8 @@ void LottieParser::postProcess(Array<LottieGlyph*>& glyphs)
         for (auto font : comp->fonts) {
             if (!strcmp(font->family, glyph->family) && !strcmp(font->style, glyph->style)) {
                 font->chars.push(glyph);
-                free(glyph->family);
-                free(glyph->style);
+                tvg::free(glyph->family);
+                tvg::free(glyph->style);
                 glyph->family = glyph->style = nullptr;
                 glyph = nullptr;
                 break;
