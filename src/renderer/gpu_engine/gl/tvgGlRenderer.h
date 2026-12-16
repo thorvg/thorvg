@@ -84,16 +84,14 @@ struct GlRenderer : RenderMethod
     GlRenderer(); 
     ~GlRenderer();
 
-    GlRenderTask* createPrimitiveTask(GlPrograms::Type type, GlBlendSource source, const RenderRegion& viewRegion, GlRenderTarget*& dstCopyFbo);
-    void bindBlendTarget(GlRenderTask* task, const GlRenderTarget* dstCopyFbo, const RenderRegion& viewRegion, uint32_t binding);
+    GlRenderTask* createPrimitiveTask(GlPrograms::Type type, GlBlendSource source);
     void drawPrimitive(GlShape& sdata, const RenderColor& c, RenderUpdateFlag flag, int32_t depth);
     void drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFlag flag, int32_t depth);
     void drawClip(Array<RenderData>& clips, const RenderRegion& viewBounds);
 
     GlRenderPass* currentPass();
 
-    bool beginComplexBlending(const RenderRegion& vp, RenderRegion bounds);
-    void endBlendingCompose(GlRenderTask* stencilTask);
+    void blendImage(GlRenderTask* image, const RenderRegion& bounds);
     void prepareBlitTask(GlBlitTask* task);
     void prepareCmpTask(GlRenderTask* task, const RenderRegion& vp, uint32_t cmpWidth, uint32_t cmpHeight);
     void endRenderPass(RenderCompositor* cmp);
