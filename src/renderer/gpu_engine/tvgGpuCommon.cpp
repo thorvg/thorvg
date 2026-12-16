@@ -1024,16 +1024,22 @@ const GpuBatchScheduler::Slot* GpuBatchScheduler::schedule(uint32_t index, const
     // appended directly by the renderer leave a gap in the indices.
     if (index != next) first = index;
     if (batch.type != GpuBatch::Single) {
-        auto disjoint = batch.type == GpuBatch::Stencil;
+        auto disjoint = batch.type == GpuBatch::Stencil || !gpuNativeBlend(batch.blend);
         for (auto i = index; i > first;) {
             auto& slot = slots[--i % WINDOW_SIZE];
             auto& prev = slot.batch;
             auto merge = prev.compatible(batch);
-            // Stencil covers must also be disjoint within a batch.
+            // Stencil covers and draws sharing a backdrop also have to be
+            // disjoint within a batch.
             if ((!merge || disjoint) && slot.bounds.intersects(bounds)) break;
             if (!merge || (disjoint && slot.count >= GPU_BATCH_REGION_MAX_COUNT)) continue;
 
             auto& region = slot.bounds.region;
+            if (prev.partialResolve || batch.partialResolve) {
+                if (gpuResolveCost(RenderRegion::add(region, bounds)) > gpuResolveCost(region) + gpuResolveCost(bounds)) continue;
+                prev.partialResolve = true;
+            }
+
             prev.vertexCount += batch.vertexCount;
             prev.indexCount += batch.indexCount;
             ++slot.count;
