@@ -70,4 +70,43 @@ private:
     int32_t mSamplerBindings[static_cast<uint32_t>(GlShaderUniform::Count)];
 };
 
+enum class GlBlendSource : uint8_t
+{
+    Image,
+    Scene,
+    Solid,
+    LinearGradient,
+    RadialGradient,
+    ConicGradient,
+    Count
+};
+
+struct GlPrograms
+{
+    enum Type : uint8_t
+    {
+        Color,
+        LinearGradient,
+        RadialGradient,
+        ConicGradient,
+        Image,
+        Mask,
+        Stencil = Mask + uint32_t(MaskMethod::Darken),
+        Blit,
+        Blend
+    };
+
+    void init();
+    void release();
+    GlProgram* mask(MaskMethod method) const;
+    GlProgram* blend(BlendMethod method, GlBlendSource source);
+    GlProgram* operator[](Type type) const { return mPrograms[type]; }
+
+private:
+    // Normal, Screen, Exclusion and Add use native blending.
+    static constexpr uint32_t BlendShaderCount = uint32_t(BlendMethod::Add) - 3;
+    static constexpr uint32_t ProgramCount = Blend + BlendShaderCount * uint32_t(GlBlendSource::Count);
+    Array<GlProgram*> mPrograms;
+};
+
 #endif /* _TVG_GL_PROGRAM_H_ */

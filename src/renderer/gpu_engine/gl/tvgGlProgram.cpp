@@ -21,7 +21,11 @@
  */
 
 #include "tvgGlProgram.h"
+#include "tvgGlShaderSrc.h"
 
+// The radial gradient has the longest fragment source.
+static constexpr uint32_t GRADIENT_LENGTH = 5301;
+static constexpr uint32_t BLEND_LENGTH = 7567;
 static constexpr int32_t UNKNOWN_LOCATION = -2;
 static constexpr uint32_t UNKNOWN_BINDING = UINT32_MAX;
 
@@ -149,4 +153,131 @@ void GlProgram::setSampler(GlShaderUniform uniform, int32_t textureUnit)
 
     GL_CHECK(glUniform1iv(location, 1, &textureUnit));
     binding = textureUnit;
+}
+
+void GlPrograms::init()
+{
+    if (!mPrograms.empty()) return;
+    mPrograms.reserve(ProgramCount);
+
+    auto gradient = [&](const char* block, const char* functions) {
+        char frag[GRADIENT_LENGTH];
+        snprintf(frag, sizeof(frag), "%s%s%s%s%s",
+                 STR_GRADIENT_FRAG_COMMON_VARIABLES, block,
+                 STR_GRADIENT_FRAG_COMMON_FUNCTIONS, functions, STR_GRADIENT_MAIN);
+        mPrograms.push(new GlProgram(STR_GRADIENT_VERT_BODY, frag, block));
+    };
+
+    mPrograms.push(new GlProgram(COLOR_VERT_SHADER, COLOR_FRAG_SHADER));
+    gradient(STR_LINEAR_GRADIENT_BLOCK, STR_LINEAR_GRADIENT_FUNCTIONS);
+    gradient(STR_RADIAL_GRADIENT_BLOCK, STR_RADIAL_GRADIENT_FUNCTIONS);
+    gradient(STR_CONIC_GRADIENT_BLOCK, STR_CONIC_GRADIENT_FUNCTIONS);
+    mPrograms.push(new GlProgram(IMAGE_VERT_SHADER, IMAGE_FRAG_SHADER));
+
+    // Mask programs follow MaskMethod, starting at Alpha.
+    const char* masks[] = {
+        MASK_ALPHA_FRAG_SHADER,
+        MASK_INV_ALPHA_FRAG_SHADER,
+        MASK_LUMA_FRAG_SHADER,
+        MASK_INV_LUMA_FRAG_SHADER,
+        MASK_ADD_FRAG_SHADER,
+        MASK_SUB_FRAG_SHADER,
+        MASK_INTERSECT_FRAG_SHADER,
+        MASK_DIFF_FRAG_SHADER,
+        MASK_LIGHTEN_FRAG_SHADER,
+        MASK_DARKEN_FRAG_SHADER,
+    };
+    static_assert(sizeof(masks) / sizeof(masks[0]) == uint32_t(MaskMethod::Darken), "Missing mask shader");
+    for (auto frag : masks)
+        mPrograms.push(new GlProgram(MASK_VERT_SHADER, frag));
+
+    mPrograms.push(new GlProgram(STENCIL_VERT_SHADER, STENCIL_FRAG_SHADER));
+    mPrograms.push(new GlProgram(BLIT_VERT_SHADER, BLIT_FRAG_SHADER));
+
+    // Reserve custom blend programs for each source.
+    while (mPrograms.count < ProgramCount)
+        mPrograms.push(nullptr);
+}
+
+void GlPrograms::release()
+{
+    for (auto p : mPrograms)
+        delete (p);
+    mPrograms.clear();
+}
+
+GlProgram* GlPrograms::mask(MaskMethod method) const
+{
+    if (method == MaskMethod::None || method > MaskMethod::Darken) return nullptr;
+    return mPrograms[Mask + uint32_t(method) - 1];
+}
+
+GlProgram* GlPrograms::blend(BlendMethod method, GlBlendSource source)
+{
+    static const char* const shaderFunc[] = {
+        MULTIPLY_BLEND_FRAG,
+        OVERLAY_BLEND_FRAG,
+        DARKEN_BLEND_FRAG,
+        LIGHTEN_BLEND_FRAG,
+        COLOR_DODGE_BLEND_FRAG,
+        COLOR_BURN_BLEND_FRAG,
+        HARD_LIGHT_BLEND_FRAG,
+        SOFT_LIGHT_BLEND_FRAG,
+        DIFFERENCE_BLEND_FRAG,
+        HUE_BLEND_FRAG,
+        SATURATION_BLEND_FRAG,
+        COLOR_BLEND_FRAG,
+        LUMINOSITY_BLEND_FRAG,
+    };
+    static_assert(sizeof(shaderFunc) / sizeof(shaderFunc[0]) == BlendShaderCount, "Missing blend shader");
+
+    // Native Normal, Screen, Exclusion and Add have no custom shader slots.
+    auto methodInd = uint32_t(method) - 1 - (method > BlendMethod::Screen) - (method > BlendMethod::Exclusion);
+    auto shaderInd = Blend + uint32_t(source) * BlendShaderCount + methodInd;
+
+    auto& program = mPrograms[shaderInd];
+    if (program) return program;
+
+    const char* lumHelper = "";
+    const char* satHelper = "";
+    if (method == BlendMethod::Hue) {
+        lumHelper = BLEND_FRAG_LUM_HELPER;
+        satHelper = BLEND_FRAG_SAT_HELPER;
+    } else if ((method == BlendMethod::Saturation) || (method == BlendMethod::Color) || (method == BlendMethod::Luminosity)) {
+        lumHelper = BLEND_FRAG_LUM_HELPER;
+    }
+
+    char frag[BLEND_LENGTH];
+    if (source == GlBlendSource::Image || source == GlBlendSource::Scene) {
+        auto header = source == GlBlendSource::Image ? BLEND_IMAGE_FRAG_HEADER : BLEND_SCENE_FRAG_HEADER;
+        snprintf(frag, sizeof(frag), "%s%s%s%s", header, lumHelper, satHelper, shaderFunc[methodInd]);
+        program = new GlProgram(BLIT_VERT_SHADER, frag);
+    } else if (source == GlBlendSource::Solid) {
+        snprintf(frag, sizeof(frag), "%s%s%s%s", BLEND_SHAPE_SOLID_FRAG_HEADER, lumHelper, satHelper, shaderFunc[methodInd]);
+        program = new GlProgram(COLOR_VERT_SHADER, frag);
+    } else {
+        const char* block;
+        const char* functions;
+        switch (source) {
+            case GlBlendSource::LinearGradient:
+                block = STR_LINEAR_GRADIENT_BLOCK;
+                functions = STR_LINEAR_GRADIENT_FUNCTIONS;
+                break;
+            case GlBlendSource::RadialGradient:
+                block = STR_RADIAL_GRADIENT_BLOCK;
+                functions = STR_RADIAL_GRADIENT_FUNCTIONS;
+                break;
+            case GlBlendSource::ConicGradient:
+                block = STR_CONIC_GRADIENT_BLOCK;
+                functions = STR_CONIC_GRADIENT_FUNCTIONS;
+                break;
+            default: return nullptr;
+        }
+        snprintf(frag, sizeof(frag), "%s%s%s%s%s%s%s%s",
+                 STR_GRADIENT_FRAG_COMMON_VARIABLES, block,
+                 STR_GRADIENT_FRAG_COMMON_FUNCTIONS, functions,
+                 BLEND_SHAPE_GRADIENT_FRAG_HEADER, lumHelper, satHelper, shaderFunc[methodInd]);
+        program = new GlProgram(STR_GRADIENT_VERT_BODY, frag, block);
+    }
+    return program;
 }
