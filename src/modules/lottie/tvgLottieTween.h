@@ -66,10 +66,10 @@ private:
                 if (value.type == 0) {
                     continue;
                 } else if (value.type == 1) {  // path
-                    free(value.from.vPath.pts);
-                    free(value.from.vPath.cmds);
-                    free(value.cur.vPath.pts);
-                    free(value.cur.vPath.cmds);
+                    tvg::free(value.from.vPath.pts);
+                    tvg::free(value.from.vPath.cmds);
+                    tvg::free(value.cur.vPath.pts);
+                    tvg::free(value.cur.vPath.cmds);
                 } else {  // fill
                     delete (value.from.vFill);
                     delete (value.cur.vFill);

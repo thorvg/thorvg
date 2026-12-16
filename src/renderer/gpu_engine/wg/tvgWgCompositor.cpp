@@ -87,7 +87,7 @@ void WgCompositor::initPools(WgContext& context)
     auto opacities = tvg::calloc<float>(256, stride);
     for (uint32_t i = 0; i < 256; i++) opacities[i * stride / sizeof(float)] = i / 255.0f;
     context.allocateBufferUniform(bufferOpacities, opacities, 256 * stride);
-    free(opacities);
+    tvg::free(opacities);
     for (uint32_t i = 0; i < 256; i++)
         bindGroupOpacities[i] = context.layouts.createBindGroupBuffer1Un(bufferOpacities, i * stride, sizeof(float));
 }
