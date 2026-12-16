@@ -32,7 +32,6 @@
 #include "tvgGlRenderPass.h"
 #include "tvgGlEffect.h"
 #include "tvgGlStateCache.h"
-#include "tvgGlStencilCoverBatch.h"
 
 struct GlRenderer : RenderMethod
 {
@@ -85,7 +84,6 @@ struct GlRenderer : RenderMethod
     GlRenderer(); 
     ~GlRenderer();
 
-    static RenderRegion viewportRegion(const RenderRegion& vp, const RenderRegion& bbox);
     GlRenderTask* createPrimitiveTask(GlPrograms::Type type, GlBlendSource source, const RenderRegion& viewRegion, GlRenderTarget*& dstCopyFbo);
     void bindBlendTarget(GlRenderTask* task, const GlRenderTarget* dstCopyFbo, const RenderRegion& viewRegion, uint32_t binding);
     void drawPrimitive(GlShape& sdata, const RenderColor& c, RenderUpdateFlag flag, int32_t depth);
@@ -122,7 +120,6 @@ struct GlRenderer : RenderMethod
     Array<GlRenderPass*> mRenderPassStack;
     Array<GlCompositor*> mComposeStack;
     GpuBatchScheduler mScheduler;
-    GlStencilCoverBatch mStencilCoverBatch;
 
     //Disposed resources. They should be released on synced call.
     struct {

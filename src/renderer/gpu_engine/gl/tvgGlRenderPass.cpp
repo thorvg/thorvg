@@ -51,6 +51,13 @@ GlRenderPass::~GlRenderPass()
     mTasks.clear();
 }
 
+Matrix GlRenderPass::getViewMatrix(const GlGeometry& geometry, RenderUpdateFlag flag) const
+{
+    // Strokes are stored in local coordinates, fills in world coordinates.
+    if ((flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke)) return mViewMatrix * geometry.matrix;
+    return mViewMatrix;
+}
+
 void GlRenderPass::addRenderTask(GlRenderTask* task)
 {
     mTasks.push(task);
@@ -94,4 +101,40 @@ void GlRenderPass::addBatch(GpuBatch& batch, const GlBatchTask::Item& item, int3
         mTasks.push(task);
     }
     task->setDrawDepth(depth);
+}
+
+void GlRenderPass::addPrimitive(const GlShape& shape, RenderUpdateFlag flag, GlStencilMode mode, GlStencilCoverTask::Item& item)
+{
+    item.viewMatrix = getViewMatrix(shape.geometry, flag);
+    if (item.cover) {
+        item.cover->setViewMatrix(item.viewMatrix);
+        item.cover->setDrawDepth(item.drawDepth);
+        item.cover->setViewport(item.viewport);
+    }
+
+    auto clipped = !shape.clips.empty();
+    if (mode == GlStencilMode::None) {
+        shape.geometry.draw(item.cover, &mGpuBuffer, flag);
+        if (!clipped) mScheduler.schedule(mTasks.count, {}, item.viewport);
+        mTasks.push(item.cover);
+        return;
+    }
+
+    if (!clipped) {
+        GpuBatch batch;
+        batch.type = GpuBatch::Stencil;
+        batch.mode = static_cast<uint8_t>(mode);
+        batch.vertexCount = item.stencilBuffer->vertex.count;
+        batch.indexCount = item.stencilBuffer->index.count;
+        batch.viewport = getViewport();
+        if (auto slot = mScheduler.schedule(mTasks.count, batch, item.viewport)) {
+            static_cast<GlStencilCoverTask*>(mTasks[slot->index])->items.push(item);
+            return;
+        }
+    }
+
+    auto task = new GlStencilCoverTask(mPrograms[GlPrograms::Stencil], mPrograms[GlPrograms::Color], mode);
+    if (clipped) task->stage(mGpuBuffer, &item, 1);
+    else task->items.push(item);
+    mTasks.push(task);
 }

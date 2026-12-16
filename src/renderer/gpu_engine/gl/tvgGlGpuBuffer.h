@@ -43,7 +43,6 @@ struct GlStageBuffer
     ~GlStageBuffer();
 
     uint32_t push(const void* data, uint32_t size, bool alignGpuOffset = false);
-    uint32_t pushAux(const void* data, uint32_t size) { return gpuPush(mAuxBuffer, data, size); }
     uint32_t pushIndex(const void* data, uint32_t size) { return gpuPush(mIndexBuffer, data, size); }
     uint32_t getImageOpacityOffset(uint8_t opacity);
     bool flushToGPU(GlStateCache& state);
