@@ -20,6 +20,7 @@ source_file = [
    'tvgSaveModule.h',
    'tvgScene.h',
    'tvgShape.h',
+   'tvgStroke.h',
    'tvgTaskScheduler.h',
    'tvgText.h',
    'tvgAccessor.cpp',
@@ -34,6 +35,7 @@ source_file = [
    'tvgSaver.cpp',
    'tvgScene.cpp',
    'tvgShape.cpp',
+   'tvgStroke.cpp',
    'tvgTaskScheduler.cpp',
    'tvgText.cpp'
 ]
