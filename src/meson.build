@@ -1,4 +1,5 @@
 compiler_flags = []
+linker_flags = []
 override_options = []
 
 lib_type = get_option('default_library')
@@ -30,6 +31,8 @@ if cc.get_id() == 'clang-cl'
     endif
 elif cc.get_id() != 'msvc'
     compiler_flags += ['-Wno-unknown-pragmas']
+    compiler_flags += cc.get_supported_arguments('-fno-sized-deallocation', '-ffunction-sections', '-fdata-sections')
+    linker_flags += cc.get_supported_link_arguments('-Wl,--gc-sections')
 
     if logging == false
         compiler_flags += ['-Wdouble-promotion']
@@ -62,6 +65,7 @@ thorvg_lib = library(
     dependencies           : thorvg_lib_dep,
     install                : true,
     cpp_args               : compiler_flags,
+    link_args              : linker_flags,
     gnu_symbol_visibility  : 'hidden',
     override_options       : override_options
 )
