@@ -623,7 +623,7 @@ We sincerely thank all organizations that have supported ThorVG throughout its j
   <a href="https://paragraphic.design/"><img width="225" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/sponsor_paragraphic.png"  alt="Paragraphic"></a>
 </p>
 <br/>
-ThorVG is committed to remaining open, accessible, and community-driven. Sponsorship plays a vital role in sustaining its long-term development, accelerating technical innovation, and growing its ecosystem. Your support is always welcome and greatly appreciated through any of the following channels!
+ThorVG is committed to remaining open, accessible, and community-driven. Sponsorship plays a vital role in sustaining its long-term development, accelerating technical innovation, and expanding its ecosystem. All sponsorship funds are managed transparently and dedicated to advancing the project. Your support is always welcome and greatly appreciated through any of the following channels:
 <br/>
 <br/>
 
