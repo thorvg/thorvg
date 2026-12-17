@@ -207,7 +207,7 @@ static void _borderArcTo(SwStroke& stroke, int32_t side)
     border->movable = false;
 }
 
-static void _outside(SwStroke& stroke, int32_t side, float length)
+static void _outside(SwStroke& stroke, int32_t side, float length, float turn)
 {
     auto border = stroke.borders[side];
 
@@ -221,7 +221,7 @@ static void _outside(SwStroke& stroke, int32_t side, float length)
         auto thcos = 0.0f;
 
         if (!bevel) {
-            auto theta = remainderf(stroke.angleOut - stroke.angleIn, MATH_2PI);
+            auto theta = turn;
             if (tvg::equal(theta, MATH_PI)) {
                 theta = rotate;
                 phi = stroke.angleIn;
@@ -235,36 +235,27 @@ static void _outside(SwStroke& stroke, int32_t side, float length)
             if (stroke.miterlimit * thcos < 1.0f) bevel = true;
         }
 
-        //this is a bevel (broken angle)
-        if (bevel) {
-            auto delta = Point{stroke.width, 0.0f};
-            _rotate(delta, stroke.angleOut + rotate);
-            delta += stroke.center;
-            border->movable = false;
-            _borderLineTo(border, delta, false);
-        //this is a miter (intersection)
-        } else {
+        if (!bevel) {
             auto delta = Point{stroke.width / thcos, 0.0f};
             _rotate(delta, phi);
             delta += stroke.center;
             _borderLineTo(border, delta, false);
-
-            /* Now add and end point
-               Only needed if not lineto (lineLength is zero for curves) */
-            if (tvg::zero(length)) {
-                delta = {stroke.width, 0.0f};
-                _rotate(delta, stroke.angleOut + rotate);
-                delta += stroke.center;
-                _borderLineTo(border, delta, false);
-            }
+            if (!tvg::zero(length)) return;
         }
+
+        // Bevels and miters followed by a curve need an explicit endpoint.
+        auto delta = Point{stroke.width, 0.0f};
+        _rotate(delta, stroke.angleOut + rotate);
+        delta += stroke.center;
+        border->movable = false;
+        _borderLineTo(border, delta, false);
     }
 }
 
-static void _inside(SwStroke& stroke, int32_t side, float length, float reach)
+static void _inside(SwStroke& stroke, int32_t side, float length, float reach, float turn)
 {
     auto border = stroke.borders[side];
-    auto theta = remainderf(stroke.angleOut - stroke.angleIn, MATH_2PI) * 0.5f;
+    auto theta = turn * 0.5f;
     auto intersect = false;
 
     /* Only intersect borders if between two line_to's and both
@@ -308,8 +299,8 @@ static void _processCorner(SwStroke& stroke, float length, float reach)
     // when we turn to the right, the inside side is 0 otherwise, the inside is 1
     auto inside = (turn < 0.0f) ? 1 : 0;
 
-    _inside(stroke, inside, length, reach);
-    _outside(stroke, 1 - inside, length);
+    _inside(stroke, inside, length, reach, turn);
+    _outside(stroke, 1 - inside, length, turn);
 }
 
 static void _firstSubPath(SwStroke& stroke, float startAngle, float length, float reach)
@@ -633,15 +624,7 @@ static void _endSubPath(SwStroke& stroke)
 
         //process the corner
         stroke.angleOut = stroke.subPathAngle;
-        auto turn = remainderf(stroke.angleOut - stroke.angleIn, MATH_2PI);
-
-        //No specific corner processing is required if the turn is 0
-        if (!tvg::zero(turn)) {
-            int32_t inside = 0;                                  // when we turn to the right, the inside is 0
-            if (turn < 0) inside = 1;                            // otherwise, the inside is 1
-            _inside(stroke, inside, stroke.subPathLength, stroke.subPathReach);  // inside
-            _outside(stroke, 1 - inside, stroke.subPathLength);                  // outside
-        }
+        _processCorner(stroke, stroke.subPathLength, stroke.subPathReach);
         _borderClose(right, false);
         _borderClose(left, true);
     } else {
