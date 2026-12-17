@@ -161,6 +161,8 @@ ThorVG is designed to be portable across a wide range of devices, including smal
 - [ThorVG](#thorvg)
   - [Installation](#installation)
     - [Build and Install](#build-and-install)
+    - [Build Options](#build-options)
+    - [Build Optimization](#build-optimization)
     - [Build with Visual Studio](#build-with-visual-studio)
     - [Build with Xcode](#build-with-xcode)
   - [Quick Start](#quick-start)
@@ -189,24 +191,50 @@ ThorVG is designed to be portable across a wide range of devices, including smal
 <br />
 
 ## Installation
-This section details the steps required to configure the environment for installing ThorVG.
-<br />
+If your system already provides a suitable ThorVG package, you can skip the manual build.
 
 ### Build and Install
-ThorVG supports [meson](https://mesonbuild.com/) build system. Install [meson](http://mesonbuild.com/Getting-meson.html) and [ninja](https://ninja-build.org/) if you don't have them already.
+Install [Meson](https://mesonbuild.com/Getting-meson.html) and [Ninja](https://ninja-build.org/), then run these commands from the ThorVG root directory.
 
-Run meson to configure ThorVG in the thorvg root folder.
-```
+```sh
 meson setup builddir
-```
-Run ninja to build & install ThorVG:
-```
-ninja -C builddir install
+ninja -C builddir
 ```
 
-Regardless of the installation, all build results (symbols, executable) are generated in the builddir folder in thorvg. Some results such as examples won't be installed, you can check More examples section to see how to change it. <br/>
-​<br/>
-Note that some systems might include ThorVG package as a default component. In that case, you can skip this manual installation.</br>
+The library is built in `builddir/src`. To install the library and headers, run `ninja -C builddir install`.
+
+### Build Options
+Pass `-Doption=value` to `meson setup`. For an existing build, use `meson configure builddir -Doption=value` and rebuild with `ninja -C builddir`. Run `meson configure builddir` to inspect the current settings.
+
+List options accept comma-separated values. Each list replaces the default selection. For example, `-Dloaders=svg,lottie,ttf,png` adds PNG to the default loaders.
+
+| ThorVG option | Default | Description |
+| --- | --- | --- |
+| `engines` | `cpu` | Select the CPU rasterizer (`cpu`), OpenGL (`gl`), WebGPU (`wg`), or `all`. |
+| `loaders` | `svg,lottie,ttf` | Select `svg`, `png`, `jpg`, `lottie`, `ttf`, `otf`, `webp`, `gif`, or `all`. |
+| `savers` | None | Enable `gif`, `png`, or `all` for image export. |
+| `bindings` | None | Set `capi` to build the C API. |
+| `partial` | `true` | Enable partial rendering to redraw changed regions. |
+| `threads` | `true` | Build the task scheduler. Set the worker count at runtime with `tvg::Initializer::init()`. |
+| `simd` | `true` | Enable CPU vectorization where supported, including AVX2 on x86 and NEON on ARM. |
+| `extra` | `openmp` | Select `openmp`, `lottie_exp` for [Lottie expressions](#expressions), or `all` for both. Add `opengl_es` explicitly to use OpenGL ES with `gl`. |
+| `file` | `true` | Enable file I/O. Disable it when loading assets from memory only. |
+| `static` | `false` | Use bundled implementations for the selected PNG, JPEG, and WebP loaders. |
+| `allocator` | `false` | Route global memory allocation through the [ThorVG allocator](src/common/tvgAllocator.h). Leave disabled if the host defines its own operators. |
+| `log` | `false` | Enable diagnostic logging. |
+| `tests` | `false` | Build the unit tests. Run them with `meson test -C builddir`. |
+
+See [Dependencies](#dependencies) for the libraries required by each feature. To build without OpenMP, use `-Dextra=` or list only the other features you need.
+
+### Build Optimization
+Use [Meson’s built-in options](https://mesonbuild.com/Builtin-options.html) to tune the build for your application.
+
+| Meson option | Default | How to tune it |
+| --- | --- | --- |
+| `buildtype` | `debugoptimized` | Use `--buildtype=release` for an optimized build without debug information. |
+| `b_lto` | `false` | Use `-Db_lto=true` to enable link-time optimization (LTO) across source files. This can reduce binary size and improve performance, but increases link time. |
+| `debug` | `true` | Use `-Ddebug=false` to omit debug information while choosing the optimization level separately. |
+| `strip` | `false` | Use `-Dstrip=true` to strip symbols from installed binaries. |
 
 ### Build with Visual Studio
 If you want to create Visual Studio project files, use the command `--backend=vs`. The resulting solution file `thorvg.sln` will be located in the build folder.
@@ -364,16 +392,16 @@ ThorVG supports a wide range of [Lottie animation features](https://github.com/t
 Please check out the [ThorVG Test](https://thorvg-perf-test.vercel.app/) to explore the performance of various Lottie animations powered by ThorVG. For frontend developement, you can also install [ThorVG Lottie Player npm package](https://www.npmjs.com/package/@thorvg/lottie-player).
 
 ### Basic Usage
-ThorVG offers flexibility in configuring its binary. In addition to serving as a general-purpose graphics engine, it can be built as a compact Lottie animation playback library using specific build options:
+Lottie is enabled by default. For a compact player, select only the Lottie loader and add any image or font [loaders](#build-options) your animations require.
 
-```
-$meson setup builddir -Dloaders="lottie, ..."
+```sh
+meson setup builddir -Dloaders=lottie
 ```
 
-Alternatively, enable all loaders available for Lottie:
+Use `all` to include every standard loader.
 
-```
-$meson setup builddir -Dloaders="all"
+```sh
+meson setup builddir -Dloaders=all
 ```
 
 The following example demonstrates how to play a Lottie animation with ThorVG:
@@ -393,10 +421,10 @@ The progress variable represents the animation position, ranging from 0 to 1 ove
 
 ### Expressions
 
-ThorVG supports Lottie Expressions, enabling small JavaScript snippets to dynamically control animated properties. This unlocks advanced capabilities such as interactivity, dynamic theming, and context-aware animation behavior. However, expressions are not currently part of the official Lottie specification and may increase binary size or affect performance, especially on resource-constrained devices. ThorVG therefore disables expression support by default; enable it explicitly with the `extra` build option when required:
+ThorVG supports Lottie Expressions, enabling small JavaScript snippets to dynamically control animated properties. This unlocks advanced capabilities such as interactivity, dynamic theming, and context-aware animation behavior. However, expressions are not currently part of the official Lottie specification and may increase binary size or affect performance, especially on resource-constrained devices. To enable expressions while keeping OpenMP, include both in the `extra` option.
 
-```
-$meson setup builddir -Dloaders="lottie, ..." -Dextra="lottie_exp, ..."
+```sh
+meson setup builddir -Dloaders=lottie -Dextra=openmp,lottie_exp
 ```
 
 <p align="center">
