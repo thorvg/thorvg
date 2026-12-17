@@ -1000,8 +1000,10 @@ static void _applyTextFill(SvgStyleProperty* style, Text* text, const SvgTextNod
     }
 }
 
-
-static char* _processText(const char* text, SvgXmlSpace space)
+// White space collapses across all the runs of a <text> element, not per run:
+// lastSpace carries whether the text so far ends in a collapsible space,
+// and trimEnd drops the trailing space of the element's final run.
+static char* _processText(const char* text, SvgXmlSpace space, bool& lastSpace, bool trimEnd)
 {
     if (!text) return nullptr;
 
@@ -1017,23 +1019,24 @@ static char* _processText(const char* text, SvgXmlSpace space)
             src++;
         }
         *dst = '\0';
+        lastSpace = false;
     } else {
-        auto spaceFound = false;
-        src = svgUtilSkipWhiteSpace(src, nullptr);
-
         while (*src) {
             if (isspace((unsigned char)*src)) {
-                if (!spaceFound) {
+                if (!lastSpace) {
                     *dst++ = ' ';
-                    spaceFound = true;
+                    lastSpace = true;
                 }
             } else {
                 *dst++ = *src;
-                spaceFound = false;
+                lastSpace = false;
             }
             src++;
         }
-        dst = (char*)svgUtilUnskipWhiteSpace(dst, processed);
+        if (trimEnd) {
+            while (dst > processed && *(dst - 1) == ' ')
+                dst--;
+        }
         *dst = '\0';
     }
     return processed;
@@ -1075,7 +1078,7 @@ static void _applyTextBaseline(Text* text, SvgBaseline baseline, Matrix& transfo
     text->transform(transform);
 }
 
-static Text* _buildText(const SvgTextNode* textNode, SvgXmlSpace xmlSpace, const Matrix* transform, SvgBaseline baseline)
+static Text* _buildText(const SvgTextNode* textNode, SvgXmlSpace xmlSpace, const Matrix* transform, SvgBaseline baseline, bool& lastSpace, bool trimEnd)
 {
     if (!textNode->text) return nullptr;
 
@@ -1088,7 +1091,7 @@ static Text* _buildText(const SvgTextNode* textNode, SvgXmlSpace xmlSpace, const
     }
     text->size(size);
 
-    auto processedText = _processText(textNode->text, xmlSpace);
+    auto processedText = _processText(textNode->text, xmlSpace, lastSpace, trimEnd);
     text->text(processedText);
     tvg::free(processedText);
 
@@ -1161,7 +1164,19 @@ static bool _hasPositionedTspan(const SvgNode* node, int depth)
     return false;
 }
 
-static void _buildTspanScene(SvgParserContext& ctx, const SvgNode* node, Scene* scene, const Box& vBox, const string& svgPath, int depth, Point& textPos)
+// the last node holding text in document order (own text first, then tspans), whose trailing space is dropped
+static const SvgNode* _lastTextRun(const SvgNode* node, int depth)
+{
+    if (depth > 2192) return nullptr;
+    const SvgNode* last = (depth == 0 || node->node.text.text) ? node : nullptr;
+    for (auto& p : node->child) {
+        if (p->type != SvgNodeType::Tspan) continue;
+        if (auto run = _lastTextRun(p, depth + 1)) last = run;
+    }
+    return last;
+}
+
+static void _buildTspanScene(SvgParserContext& ctx, const SvgNode* node, Scene* scene, const Box& vBox, const string& svgPath, int depth, Point& textPos, bool& lastSpace, const SvgNode* lastRun)
 {
     if (depth > 2192) {
         TVGERR("SVG", "Infinite recursive call - stopped after %d calls! Svg file may be incorrectly formatted.", depth);
@@ -1184,7 +1199,7 @@ static void _buildTspanScene(SvgParserContext& ctx, const SvgNode* node, Scene* 
             if (textNode.x == FLT_MAX) textNode.x = textPos.x;
             if (textNode.y == FLT_MAX) textNode.y = textPos.y;
 
-            auto text = _buildText(&textNode, xmlSpace, nullptr, _effectiveBaseline(child->style));
+            auto text = _buildText(&textNode, xmlSpace, nullptr, _effectiveBaseline(child->style), lastSpace, child == lastRun);
             if (text) {
                 text->align(child->style->textAnchor, 0.0f);
                 auto spacingScale = _applySpacing(text, child->style->letterSpacing, child->style->wordSpacing);
@@ -1196,7 +1211,7 @@ static void _buildTspanScene(SvgParserContext& ctx, const SvgNode* node, Scene* 
                 scene->add(paint);
             }
         }
-        _buildTspanScene(ctx, child, scene, vBox, svgPath, depth + 1, textPos);
+        _buildTspanScene(ctx, child, scene, vBox, svgPath, depth + 1, textPos, lastSpace, lastRun);
     }
 }
 
@@ -1210,8 +1225,10 @@ static Paint* _textBuildHelper(SvgParserContext& ctx, const SvgNode* node, const
         xmlSpace = n->xmlSpace;
     if (xmlSpace == SvgXmlSpace::None) xmlSpace = SvgXmlSpace::Default;
 
+    auto lastSpace = true;  // leading white space of the element is dropped
+
     if (!_hasPositionedTspan(node, 0)) {
-        auto text = _buildText(textNode, xmlSpace, node->transform, _effectiveBaseline(node->style));
+        auto text = _buildText(textNode, xmlSpace, node->transform, _effectiveBaseline(node->style), lastSpace, true);
         if (!text) return nullptr;
         text->align(node->style->textAnchor, 0.0f);
         _applySpacing(text, node->style->letterSpacing, node->style->wordSpacing);
@@ -1225,8 +1242,9 @@ static Paint* _textBuildHelper(SvgParserContext& ctx, const SvgNode* node, const
     if (node->transform) scene->transform(*node->transform);
 
     Point textPos = {textNode->x, textNode->y};
+    auto lastRun = _lastTextRun(node, 0);
 
-    if (auto text = _buildText(textNode, xmlSpace, nullptr, _effectiveBaseline(node->style))) {
+    if (auto text = _buildText(textNode, xmlSpace, nullptr, _effectiveBaseline(node->style), lastSpace, node == lastRun)) {
         text->align(node->style->textAnchor, 0.0f);
         auto spacingScale = _applySpacing(text, node->style->letterSpacing, node->style->wordSpacing);
         _updatePos(text, *textNode, node->style->textAnchor, spacingScale, textPos);
@@ -1234,7 +1252,7 @@ static Paint* _textBuildHelper(SvgParserContext& ctx, const SvgNode* node, const
         scene->add(text);
     }
 
-    _buildTspanScene(ctx, node, scene, vBox, svgPath, 0, textPos);
+    _buildTspanScene(ctx, node, scene, vBox, svgPath, 0, textPos, lastSpace, lastRun);
 
     auto p = _applyFilter(ctx, scene, node, vBox, svgPath);
     p = _applyComposition(ctx, p, node, vBox, svgPath);
