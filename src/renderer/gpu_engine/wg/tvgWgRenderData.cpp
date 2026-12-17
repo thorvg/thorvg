@@ -417,14 +417,6 @@ void WgStageBufferGeometry::append(WgMesh* meshData)
     }
 }
 
-void WgStageBufferGeometry::append(WgShape* renderShape)
-{
-    append(&renderShape->shape.mesh);
-    append(&renderShape->stroke.mesh);
-    append(&renderShape->stroke.bboxMesh);
-    append(&renderShape->bboxMesh);
-}
-
 void WgStageBufferGeometry::append(WgImage* renderPicture)
 {
     append(&renderPicture->mesh);

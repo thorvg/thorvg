@@ -96,11 +96,16 @@ private:
     void drawMeshImage(WgContext& context, WgMesh* meshData);
 
     // shapes
+    void requestPaint(WgRenderSettings& settings, WgSolidFill& solid);
+    void requestFill(WgShape* shape);
+    void renderFill(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
     void drawShape(WgContext& context, WgShape* rdata);
     void blendShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
     void clipShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
 
     // strokes
+    void requestStroke(WgShape* shape);
+    void renderStroke(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
     void stencilStrokes(WgContext& context, WgShape* rdata);
     void drawStrokes(WgContext& context, WgShape* rdata);
     void blendStrokes(WgContext& context, WgShape* rdata, BlendMethod blendMethod);

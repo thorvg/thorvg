@@ -223,7 +223,6 @@ struct WgStageBufferGeometry
     WGPUBuffer ibuffer_gpu{};
 
     void append(WgMesh* meshData);
-    void append(WgShape* renderShape);
     void append(WgImage* renderPicture);
     void appendSolidBatch(const Array<WgShape*>& renderShapes, WgStageBufferSolidColor& colors, WgSolidBatchRange& range);
     void appendImageBatch(const Array<WgImage*>& renderImages, WgImageBatchRange& range);
