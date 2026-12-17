@@ -52,6 +52,7 @@ struct LoaderOps
 {
     Type caller;  // which requests this?
     Ownership owner;
+    bool cacheable = true;
 };
 
 struct PictureOps : LoaderOps
@@ -61,7 +62,7 @@ struct PictureOps : LoaderOps
     bool accessible;    // allow the accessor
 
     PictureOps(Ownership owner, AssetResolver* resolver, const char* rpath, bool accessible) :
-        LoaderOps{Type::Picture, owner}, resolver(resolver), rpath(rpath), accessible(accessible) {}
+        LoaderOps{Type::Picture, owner, !resolver}, resolver(resolver), rpath(rpath), accessible(accessible) {}
 };
 
 struct Loader
