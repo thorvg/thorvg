@@ -24,6 +24,7 @@
 #define _TVG_WG_MESH_H_
 
 #include "tvgArray.h"
+#include "tvgMath.h"
 
 struct WgMesh
 {
@@ -35,7 +36,7 @@ struct WgMesh
     size_t ioffset{};
 
     void bbox(const Point pmin, const Point pmax);
-    void imageBox(float w, float h, const Matrix& transform);
+    BBox imageBox(float w, float h, const Matrix& transform);
     void blitBox();
     void clear();
 

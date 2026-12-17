@@ -24,8 +24,7 @@
 #define _TVG_WG_RENDERER_H_
 
 #include "tvgRender.h"
-#include "tvgWgSolidBatch.h"
-#include "tvgWgStencilBatch.h"
+#include "tvgWgRenderTask.h"
 #include "tvgWgTextureMgr.h"
 
 struct WgPaintPool
@@ -97,11 +96,8 @@ private:
     RenderSurface mSurface;  // main surface
     WgRenderTarget mRenderTargetRoot;
     Array<WgCompose*> mCompositorList;
-    Array<WgRenderTarget*> mRenderTargetStack;
-    Array<WgSceneTask*> mSceneTaskStack;
-    Array<WgRenderTask*> mRenderTaskList;
-    WgSolidBatch mSolidBatch;
-    WgStencilBatch mStencilBatch;
+    WgSceneTask* mCurrentScene = nullptr;
+    GpuBatchScheduler mScheduler;
     WgRenderTargetPool mRenderTargetPool;
     WgPaintPool mPaintPool;
     Array<WgShape*> mPendingShapes;
