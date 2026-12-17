@@ -23,6 +23,11 @@
 #include "tvgCommon.h"
 
 #ifdef THORVG_ALLOCATOR_SUPPORT
+    // Keep sized delete visible even when the compiler omits its implicit declaration.
+    #ifdef __GNUC__
+        #pragma GCC visibility push(default)
+    #endif
+
     void* operator new(std::size_t size)
     {
         return tvg::malloc(size);
@@ -52,4 +57,8 @@
     {
         tvg::free(ptr);
     }
+
+    #ifdef __GNUC__
+        #pragma GCC visibility pop
+    #endif
 #endif
