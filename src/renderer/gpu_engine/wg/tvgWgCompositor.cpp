@@ -21,6 +21,7 @@
  */
 
 #include <cassert>
+#include <algorithm>
 #include "tvgWgCompositor.h"
 
 static WGPURenderPipeline _gradientPipeline(const WgPipelines& pipelines, WgRenderSettingsType type, bool convex)
@@ -329,10 +330,7 @@ void WgCompositor::requestScene(WgRenderTargetState& targetState, WgMesh& mesh, 
     const float adjust[] = {float(width) / targetState.target->width, float(height) / targetState.target->height,
                             (float(width) - 2.0f * targetState.bounds.xMin) / targetState.target->width - 1.0f,
                             1.0f - (float(height) - 2.0f * targetState.bounds.yMin) / targetState.target->height};
-    targetState.transformOffset = stageBufferGeometry.vbuffer.count;
-    stageBufferGeometry.vbuffer.grow(sizeof(adjust));
-    memcpy(stageBufferGeometry.vbuffer.data + targetState.transformOffset, adjust, sizeof(adjust));
-    stageBufferGeometry.vbuffer.count += sizeof(adjust);
+    targetState.transformOffset = gpuPush(stageBufferGeometry.vbuffer, adjust, sizeof(adjust));
     if (dst) requestQuad(mesh, targetState, *dst, mask);
     if (effects) {
         WgRenderTargetState scratch{&targetTemp0, {0, 0, int32_t(width), int32_t(height)}};
@@ -391,56 +389,61 @@ void WgCompositor::requestShape(WgShape* shape)
     }
 }
 
-void WgCompositor::requestImage(WgImage* image)
+void WgCompositor::requestImages(WgImage* const* images, uint32_t count, WgGeometryRange& range)
 {
-    stageBufferGeometry.append(image);
+    stageBufferGeometry.appendImages(images, count, range);
+    auto image = images[0];
     image->setting.bindGroupIdx = stageBufferPaint.append(image->setting.settings);
-    for (auto& p : image->clips) {
-        requestShape((WgShape*)(p));
-    }
+    for (auto clip : image->clips)
+        requestShape(static_cast<WgShape*>(clip));
 }
 
-void WgCompositor::requestSolidBatch(const Array<WgShape*>& renderShapes, WgSolidBatchRange& range)
+void WgCompositor::requestShapeBatch(const Array<WgShape*>& shapes, WgShapeBatchRange& range)
 {
-    stageBufferGeometry.appendSolidBatch(renderShapes, stageBufferSolidColor, range);
-    range.viewport = renderShapes[0]->viewport;
-}
+    auto& cover = range.cover;
+    auto vertices = static_cast<Point*>(gpuReserve(stageBufferGeometry.vbuffer, (range.vertexCount + cover.vertexCount) * sizeof(Point), range.vertexOffset));
+    auto indices = static_cast<uint32_t*>(gpuReserve(stageBufferGeometry.ibuffer, (range.indexCount + cover.indexCount) * sizeof(uint32_t), range.indexOffset));
 
-void WgCompositor::requestImageBatch(const Array<WgImage*>& renderImages, WgImageBatchRange& range)
-{
-    stageBufferGeometry.appendImageBatch(renderImages, range);
-    auto image = renderImages[0];
-    image->setting.bindGroupIdx = stageBufferPaint.append(image->setting.settings);
-    range.viewport = image->viewport;
-}
+    auto base = 0u;
+    auto append = [&](const WgMesh& mesh) {
+        gpuAppendMesh(mesh.vbuffer, mesh.ibuffer, vertices, indices, base);
+        base += mesh.vbuffer.count;
+    };
 
-void WgCompositor::requestStencilBatch(const Array<WgShape*>& renderShapes, WgStencilBatchRange& range)
-{
-    stageBufferGeometry.appendStencilBatch(renderShapes, range);
-    range.viewport = renderShapes[0]->viewport;
-    range.fillRule = renderShapes[0]->fillRule;
-    range.solidOnly = true;
-
-    uint32_t pendingColorCount = 0;
-    auto colorsStarted = false;
-
-    for (auto rdata : renderShapes) {
-        auto& settings = rdata->shape.setting;
-        const auto count = rdata->bboxMesh.vbuffer.count;
-
-        if (settings.fillType == WgRenderSettingsType::Solid) {
-            if (!colorsStarted) {
-                range.colorOffset = static_cast<size_t>(stageBufferSolidColor.vbuffer.count) * sizeof(RenderColor);
-                if (pendingColorCount) stageBufferSolidColor.appendRepeated({}, pendingColorCount);
-                colorsStarted = true;
-            }
-            stageBufferSolidColor.appendRepeated(rdata->shape.solid.packedColor(), count);
-        } else {
-            range.solidOnly = false;
-            settings.bindGroupIdx = stageBufferPaint.append(settings.settings);
-            if (colorsStarted) stageBufferSolidColor.appendRepeated({}, count);
-            else pendingColorCount += count;
+    if (!cover.indexCount) {
+        auto colors = stageBufferSolidColor.reserve(range.vertexCount, range.colorOffset);
+        for (auto shape : shapes) {
+            auto& fill = shape->shape;
+            append(fill.mesh);
+            colors = std::fill_n(colors, fill.mesh.vbuffer.count, fill.solid.packedColor());
         }
+        return;
+    }
+
+    // Store the cover quads immediately after the stencil meshes.
+    cover.vertexOffset = range.vertexOffset + range.vertexCount * sizeof(Point);
+    cover.indexOffset = range.indexOffset + range.indexCount * sizeof(uint32_t);
+    auto coverVertices = vertices + range.vertexCount;
+    auto coverIndices = indices + range.indexCount;
+    auto coverBase = 0u;
+    RenderColor* colors = nullptr;
+    for (auto shape : shapes) {
+        auto& fill = shape->shape;
+        auto& quad = shape->bboxMesh;
+        append(fill.mesh);
+        gpuAppendMesh(quad.vbuffer, quad.ibuffer, coverVertices, coverIndices, coverBase);
+
+        // Gradients use uniforms. Allocate the color stream only for solid covers.
+        auto solid = fill.setting.fillType == WgRenderSettingsType::Solid;
+        if (!solid) {
+            range.solidOnly = false;
+            fill.setting.bindGroupIdx = stageBufferPaint.append(fill.setting.settings);
+        } else if (!colors) {
+            colors = stageBufferSolidColor.reserve(cover.vertexCount, range.colorOffset);
+            std::fill_n(colors, coverBase, RenderColor{});
+        }
+        if (colors) std::fill_n(colors + coverBase, quad.vbuffer.count, solid ? fill.solid.packedColor() : RenderColor{});
+        coverBase += quad.vbuffer.count;
     }
 }
 
@@ -465,7 +468,7 @@ void WgCompositor::renderShape(WgContext& context, WgShape* rdata, BlendMethod b
     if (clipped) {
         renderClipPath(context, rdata);
         // Clipped custom blends retain normal compositing.
-        if (blendMethod != BlendMethod::Screen && blendMethod != BlendMethod::Exclusion && blendMethod != BlendMethod::Add) blendMethod = BlendMethod::Normal;
+        if (!gpuNativeBlend(blendMethod)) blendMethod = BlendMethod::Normal;
     }
     if (rdata->strokeFirst) renderStroke(context, rdata, blendMethod);
     renderFill(context, rdata, blendMethod);
@@ -473,88 +476,67 @@ void WgCompositor::renderShape(WgContext& context, WgShape* rdata, BlendMethod b
     if (clipped) clearClipPath(context, rdata);
 }
 
-void WgCompositor::renderSolidBatch(const WgSolidBatchRange& range)
+void WgCompositor::bindGeometry(const WgGeometryRange& range)
 {
     const uint64_t vertexSize = static_cast<uint64_t>(range.vertexCount) * sizeof(Point);
-    const uint64_t colorSize = static_cast<uint64_t>(range.vertexCount) * sizeof(RenderColor);
     const uint64_t indexSize = static_cast<uint64_t>(range.indexCount) * sizeof(uint32_t);
-
-    setScissorRegion(range.viewport);
-    wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
-    wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
-    wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.solidBatch);
     wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 1, stageBufferGeometry.vbuffer_gpu, range.vertexOffset, vertexSize);
-    wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 2, stageBufferSolidColor.vbuffer_gpu, range.colorOffset, colorSize);
     wgpuRenderPassEncoderSetIndexBuffer(renderPassEncoder, stageBufferGeometry.ibuffer_gpu, WGPUIndexFormat_Uint32, range.indexOffset, indexSize);
-    wgpuRenderPassEncoderDrawIndexed(renderPassEncoder, range.indexCount, 1, 0, 0, 0);
 }
 
-void WgCompositor::renderImageBatch(WgImage* image, const WgImageBatchRange& range)
+void WgCompositor::drawImage(WgImage* image, const WgGeometryRange& range, const RenderRegion& viewport)
 {
-    const uint64_t vertexSize = static_cast<uint64_t>(range.vertexCount) * sizeof(Point);
-    const uint64_t indexSize = static_cast<uint64_t>(range.indexCount) * sizeof(uint32_t);
-
-    setScissorRegion(range.viewport);
+    if (viewport.invalid() || !image->bindGroup) return;
+    setScissorRegion(viewport);
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, stageBufferPaint[image->setting.bindGroupIdx], 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 2, image->bindGroup, 0, nullptr);
     wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.imageDirect);
-    wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 1, stageBufferGeometry.vbuffer_gpu, range.vertexOffset, vertexSize);
-    wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 2, stageBufferGeometry.vbuffer_gpu, range.texCoordOffset, vertexSize);
-    wgpuRenderPassEncoderSetIndexBuffer(renderPassEncoder, stageBufferGeometry.ibuffer_gpu, WGPUIndexFormat_Uint32, range.indexOffset, indexSize);
+    drawImageGeometry(range);
+}
+
+void WgCompositor::drawImageGeometry(const WgGeometryRange& range)
+{
+    const uint64_t vertexSize = static_cast<uint64_t>(range.vertexCount) * sizeof(Point);
+    bindGeometry(range);
+    wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 2, stageBufferGeometry.vbuffer_gpu, range.vertexOffset + vertexSize, vertexSize);
     wgpuRenderPassEncoderDrawIndexed(renderPassEncoder, range.indexCount, 1, 0, 0, 0);
 }
 
-void WgCompositor::renderStencilBatch(const Array<WgShape*>& renderShapes, const WgStencilBatchRange& range)
+void WgCompositor::renderShapeBatch(const Array<WgShape*>& shapes, const WgShapeBatchRange& range)
 {
-    const uint64_t stencilVertexSize = static_cast<uint64_t>(range.stencil.vertexCount) * sizeof(Point);
-    const uint64_t stencilIndexSize = static_cast<uint64_t>(range.stencil.indexCount) * sizeof(uint32_t);
-    const uint64_t coverVertexSize = static_cast<uint64_t>(range.cover.vertexCount) * sizeof(Point);
-    const uint64_t coverIndexSize = static_cast<uint64_t>(range.cover.indexCount) * sizeof(uint32_t);
-
     setScissorRegion(range.viewport);
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
-    wgpuRenderPassEncoderSetPipeline(renderPassEncoder, range.fillRule == FillRule::NonZero ? pipelines.nonzero : pipelines.evenodd);
-    wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 1, stageBufferGeometry.vbuffer_gpu, range.stencil.vertexOffset, stencilVertexSize);
-    wgpuRenderPassEncoderSetIndexBuffer(renderPassEncoder, stageBufferGeometry.ibuffer_gpu, WGPUIndexFormat_Uint32, range.stencil.indexOffset, stencilIndexSize);
-    wgpuRenderPassEncoderDrawIndexed(renderPassEncoder, range.stencil.indexCount, 1, 0, 0, 0);
+    bindGeometry(range);
 
-    wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
-    wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
-    wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 1, stageBufferGeometry.vbuffer_gpu, range.cover.vertexOffset, coverVertexSize);
-    wgpuRenderPassEncoderSetIndexBuffer(renderPassEncoder, stageBufferGeometry.ibuffer_gpu, WGPUIndexFormat_Uint32, range.cover.indexOffset, coverIndexSize);
+    auto stencil = range.cover.indexCount != 0;
+    if (stencil) {
+        wgpuRenderPassEncoderSetPipeline(renderPassEncoder, shapes.first()->fillRule == FillRule::NonZero ? pipelines.nonzero : pipelines.evenodd);
+        wgpuRenderPassEncoderDrawIndexed(renderPassEncoder, range.indexCount, 1, 0, 0, 0);
+        bindGeometry(range.cover);
+    }
 
-    // Keep the common all-solid case identical to the original two-draw path.
+    const auto& fill = stencil ? range.cover : range;
+    const uint64_t colorSize = static_cast<uint64_t>(fill.vertexCount) * sizeof(RenderColor);
     if (range.solidOnly) {
-        wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.solidStencilBatch);
-        wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 2, stageBufferSolidColor.vbuffer_gpu, range.colorOffset, static_cast<uint64_t>(range.cover.vertexCount) * sizeof(RenderColor));
-        wgpuRenderPassEncoderDrawIndexed(renderPassEncoder, range.cover.indexCount, 1, 0, 0, 0);
+        wgpuRenderPassEncoderSetPipeline(renderPassEncoder, stencil ? pipelines.solidStencilBatch : pipelines.solidBatch);
+        wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 2, stageBufferSolidColor.vbuffer_gpu, range.colorOffset, colorSize);
+        wgpuRenderPassEncoderDrawIndexed(renderPassEncoder, fill.indexCount, 1, 0, 0, 0);
         return;
     }
 
-    uint32_t firstIndex = 0;
+    auto stride = shapes.first()->bboxMesh.ibuffer.count;
     bool colorsBound = false;
-
-    auto p = renderShapes.begin();
-    const auto end = renderShapes.end();
-    while (p < end) {
-        auto rdata = *p;
-        auto& settings = rdata->shape.setting;
-        const auto batchFirstIndex = firstIndex;
-
-        do {
-            const auto indexCount = rdata->bboxMesh.ibuffer.count;
-            const uint64_t nextIndex = static_cast<uint64_t>(firstIndex) + indexCount;
-            firstIndex = static_cast<uint32_t>(nextIndex);
-            if (++p == end || settings.fillType != WgRenderSettingsType::Solid) break;
-            rdata = *p;
-        } while (rdata->shape.setting.fillType == WgRenderSettingsType::Solid);
-
+    for (uint32_t i = 0; i < shapes.count;) {
+        auto first = i;
+        auto& settings = shapes[i++]->shape.setting;
         if (settings.fillType == WgRenderSettingsType::Solid) {
+            while (i < shapes.count && shapes[i]->shape.setting.fillType == WgRenderSettingsType::Solid)
+                ++i;
             if (!colorsBound) {
-                wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 2, stageBufferSolidColor.vbuffer_gpu, range.colorOffset, static_cast<uint64_t>(range.cover.vertexCount) * sizeof(RenderColor));
+                wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 2, stageBufferSolidColor.vbuffer_gpu, range.colorOffset, colorSize);
                 colorsBound = true;
             }
             wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.solidStencilBatch);
@@ -563,7 +545,7 @@ void WgCompositor::renderStencilBatch(const Array<WgShape*>& renderShapes, const
             wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 2, settings.gradientData.bindGroup, 0, nullptr);
             wgpuRenderPassEncoderSetPipeline(renderPassEncoder, _gradientPipeline(pipelines, settings.fillType, false));
         }
-        wgpuRenderPassEncoderDrawIndexed(renderPassEncoder, firstIndex - batchFirstIndex, 1, batchFirstIndex, 0, 0);
+        wgpuRenderPassEncoderDrawIndexed(renderPassEncoder, (i - first) * stride, 1, first * stride, 0, 0);
     }
 }
 
@@ -572,14 +554,14 @@ void WgCompositor::renderImage(WgContext& context, WgImage* rdata, BlendMethod b
     // apply clip path if necessary
     if (rdata->clips.count != 0) {
         renderClipPath(context, rdata);
-        if (blendMethod != BlendMethod::Screen && blendMethod != BlendMethod::Exclusion && blendMethod != BlendMethod::Add) blendMethod = BlendMethod::Normal;
+        if (!gpuNativeBlend(blendMethod)) blendMethod = BlendMethod::Normal;
         clipImage(context, rdata, blendMethod);
         clearClipPath(context, rdata);
     // use custom blending
     } else if (blendMethod != BlendMethod::Normal)
         blendImage(context, rdata, blendMethod);
     // use direct hardware blending
-    else drawImage(context, rdata);
+    else drawImage(rdata, rdata->range, rdata->viewport);
 }
 
 void WgCompositor::renderScene(WgContext& context, WgRenderTarget* scene, WgCompose* compose, WgMesh& mesh)
@@ -824,20 +806,6 @@ void WgCompositor::blendStrokes(WgContext& context, WgShape* rdata, BlendMethod 
     }
 };
 
-void WgCompositor::drawImage(WgContext& context, WgImage* rdata)
-{
-    if (rdata->viewport.invalid() || !rdata->bindGroup) return;
-    WgRenderSettings& settings = rdata->setting;
-    setScissorRegion(rdata->viewport);
-    // draw image
-    wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
-    wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
-    wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, stageBufferPaint[settings.bindGroupIdx], 0, nullptr);
-    wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 2, rdata->bindGroup, 0, nullptr);
-    wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.imageDirect);
-    drawMeshImage(context, &rdata->mesh);
-}
-
 void WgCompositor::blendImage(WgContext& context, WgImage* rdata, BlendMethod blendMethod)
 {
     if (rdata->viewport.invalid() || !rdata->bindGroup) return;
@@ -848,7 +816,7 @@ void WgCompositor::blendImage(WgContext& context, WgImage* rdata, BlendMethod bl
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 255);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
     wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.direct);
-    drawMeshImage(context, &rdata->mesh);
+    drawImageGeometry(rdata->range);
     // blend image
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
@@ -856,7 +824,7 @@ void WgCompositor::blendImage(WgContext& context, WgImage* rdata, BlendMethod bl
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 2, rdata->bindGroup, 0, nullptr);
     if (backdrop) wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 3, backdrop, 0, nullptr);
     wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.imageBlend(context, blendMethod));
-    drawMeshImage(context, &rdata->mesh);
+    drawImageGeometry(rdata->range);
 };
 
 void WgCompositor::clipImage(WgContext& context, WgImage* rdata, BlendMethod blendMethod)
@@ -868,19 +836,19 @@ void WgCompositor::clipImage(WgContext& context, WgImage* rdata, BlendMethod ble
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 255);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
     wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.direct);
-    drawMeshImage(context, &rdata->mesh);
+    drawImageGeometry(rdata->range);
     // merge depth and stencil buffer
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, bindGroupOpacities[128], 0, nullptr);
     wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.mergeDepthStencil);
-    drawMeshImage(context, &rdata->mesh);
+    drawImageGeometry(rdata->range);
     // draw image
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, stageBufferPaint[settings.bindGroupIdx], 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 2, rdata->bindGroup, 0, nullptr);
     wgpuRenderPassEncoderSetPipeline(renderPassEncoder, blendMethod == BlendMethod::Normal ? pipelines.image : pipelines.imageBlend(context, blendMethod));
-    drawMeshImage(context, &rdata->mesh);
+    drawImageGeometry(rdata->range);
 }
 
 void WgCompositor::drawScene(WgContext& context, WgRenderTarget* scene, WgCompose* compose, WgMesh& mesh)

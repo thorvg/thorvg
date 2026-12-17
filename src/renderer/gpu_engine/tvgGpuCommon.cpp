@@ -20,6 +20,7 @@
  * SOFTWARE.
  */
 
+#include <algorithm>
 #include "tvgGpuCommon.h"
 
 
@@ -66,7 +67,11 @@ RenderRegion gpuTransformBounds(const RenderRegion& bounds, const Matrix& matrix
     auto lb = Point{float(bounds.xMin), float(bounds.yMax)} * matrix;
     auto rt = Point{float(bounds.xMax), float(bounds.yMin)} * matrix;
     auto rb = Point{float(bounds.xMax), float(bounds.yMax)} * matrix;
+    return gpuQuadBounds(lt, lb, rt, rb);
+}
 
+RenderRegion gpuQuadBounds(const Point& lt, const Point& lb, const Point& rt, const Point& rb)
+{
     auto min = tvg::min(tvg::min(lt, lb), tvg::min(rt, rb));
     auto max = tvg::max(tvg::max(lt, lb), tvg::max(rt, rb));
 
@@ -906,6 +911,160 @@ bool gpuPointInFillMesh(const Point& p, const Point* vertices, const uint32_t* i
         intersects(p2, p0);
     }
     return (rule == FillRule::EvenOdd) ? (winding % 2 != 0) : (winding != 0);
+}
+
+void* gpuReserve(Array<uint8_t>& buffer, uint32_t size, uint32_t& offset)
+{
+    offset = buffer.count;
+    if (buffer.reserved - offset < size) buffer.grow(std::max(size, buffer.reserved));
+    buffer.count += size;
+    return buffer.data + offset;
+}
+
+uint32_t gpuPush(Array<uint8_t>& buffer, const void* data, uint32_t size)
+{
+    if (!size) return buffer.count;
+    uint32_t offset;
+    auto dst = gpuReserve(buffer, size, offset);
+    memcpy(dst, data, size);
+    return offset;
+}
+
+void gpuAppendMesh(const Array<Point>& points, const Array<uint32_t>& indices, Point*& dstPoints, uint32_t*& dstIndices, uint32_t base)
+{
+    memcpy(dstPoints, points.data, points.count * sizeof(Point));
+    dstPoints += points.count;
+    for (auto index : indices)
+        *dstIndices++ = index + base;
+}
+
+#ifdef __EMSCRIPTEN__
+static constexpr uint32_t GPU_BATCH_REGION_MAX_COUNT = 256;
+static constexpr uint32_t GPU_BATCH_REGION_RESET_THRESHOLD = 64;
+static constexpr uint32_t GPU_BATCH_VERTEX_MAX_COUNT = 65536;
+static constexpr uint32_t GPU_BATCH_INDEX_MAX_COUNT = 262144;
+#else
+static constexpr uint32_t GPU_BATCH_REGION_MAX_COUNT = 512;
+static constexpr uint32_t GPU_BATCH_REGION_RESET_THRESHOLD = 128;
+static constexpr uint32_t GPU_BATCH_VERTEX_MAX_COUNT = 262144;
+static constexpr uint32_t GPU_BATCH_INDEX_MAX_COUNT = 1048576;
+#endif
+static constexpr uint32_t GPU_BATCH_COARSE_REGION_CAP = 128;
+
+bool GpuBatch::compatible(const GpuBatch& rhs) const
+{
+    if (type != rhs.type || blend != rhs.blend || mode != rhs.mode || opacity != rhs.opacity || resource != rhs.resource) return false;
+    if (rhs.vertexCount > GPU_BATCH_VERTEX_MAX_COUNT - vertexCount || rhs.indexCount > GPU_BATCH_INDEX_MAX_COUNT - indexCount) return false;
+    return viewport == rhs.viewport;
+}
+
+void GpuBatchBounds::reset(const RenderRegion& bounds, bool ySorted)
+{
+    region = bounds;
+    this->ySorted = ySorted;
+    regions.clear();
+}
+
+bool GpuBatchBounds::intersects(const RenderRegion& bounds) const
+{
+    if (!region.intersected(bounds)) return false;
+    if (regions.empty()) return true;
+
+    auto min = start(bounds);
+    auto max = ySorted ? bounds.yMax : bounds.xMax;
+    // Skip regions too far away to overlap, even at the largest tracked size.
+    for (auto i = upperBound(int64_t(min) - maxSpan); i < regions.count; ++i) {
+        auto& p = regions[i];
+        if (start(p) >= max) break;
+        if (p.intersected(bounds)) return true;
+    }
+    return false;
+}
+
+void GpuBatchBounds::add(const RenderRegion& bounds, bool detailed)
+{
+    if (!detailed) {
+        region.add(bounds);
+        regions.clear();
+        return;
+    }
+    if (regions.empty()) {
+        regions.push(region);
+        maxSpan = ySorted ? region.h() : region.w();
+    }
+    maxSpan = std::max(maxSpan, ySorted ? bounds.h() : bounds.w());
+    region.add(bounds);
+    auto pos = upperBound(start(bounds));
+    auto count = regions.count - pos;
+    regions.next();
+    if (count) memmove(regions.data + pos + 1, regions.data + pos, count * sizeof(RenderRegion));
+    regions[pos] = bounds;
+}
+
+uint32_t GpuBatchBounds::upperBound(int64_t min) const
+{
+    if (min >= start(regions.last())) return regions.count;
+    auto it = std::upper_bound(regions.begin(), regions.end(), min, [this](int64_t value, const RenderRegion& p) {
+        return value < start(p);
+    });
+    return static_cast<uint32_t>(it - regions.begin());
+}
+
+void GpuBatchScheduler::clear()
+{
+    reset();
+    for (auto& slot : slots) {
+        if (slot.bounds.regions.reserved > GPU_BATCH_REGION_RESET_THRESHOLD) slot.bounds.regions.reset();
+    }
+}
+
+bool GpuBatchScheduler::tracksRegions(const Slot& slot) const
+{
+    return slot.batch.type == GpuBatch::Stencil || (slot.index != first && slot.count < GPU_BATCH_COARSE_REGION_CAP);
+}
+
+const GpuBatchScheduler::Slot* GpuBatchScheduler::tryAppend(uint32_t index, const GpuBatch& batch)
+{
+    if (index != next || index == first) return nullptr;
+    if (batch.type != GpuBatch::Solid && batch.type != GpuBatch::Image) return nullptr;
+    auto& slot = slots[(index - 1) % WINDOW_SIZE];
+    if (tracksRegions(slot) || !slot.batch.compatible(batch)) return nullptr;
+    slot.bounds.region = batch.viewport;
+    slot.bounds.regions.clear();
+    return slot.append(batch);
+}
+
+const GpuBatchScheduler::Slot* GpuBatchScheduler::schedule(uint32_t index, const GpuBatch& batch, const RenderRegion& bounds)
+{
+    if (batch.vertexCount > GPU_BATCH_VERTEX_MAX_COUNT || batch.indexCount > GPU_BATCH_INDEX_MAX_COUNT) return nullptr;
+
+    // Only consecutive, tracked tasks can be crossed. Clips and other tasks
+    // appended directly by the renderer leave a gap in the indices.
+    if (index != next) first = index;
+    if (batch.type == GpuBatch::Single) {
+        if (index == first) return nullptr;
+    } else {
+        auto stencil = batch.type == GpuBatch::Stencil;
+        for (auto i = index; i > first;) {
+            auto& slot = slots[--i % WINDOW_SIZE];
+            auto merge = slot.batch.compatible(batch);
+            // Stencil covers must also be disjoint within a batch.
+            if ((!merge || stencil) && slot.bounds.intersects(bounds)) break;
+            if (!merge || (stencil && slot.count >= GPU_BATCH_REGION_MAX_COUNT)) continue;
+
+            slot.bounds.add(bounds, tracksRegions(slot));
+            return slot.append(batch);
+        }
+    }
+
+    auto& slot = slots[index % WINDOW_SIZE];
+    slot.batch = batch;
+    slot.bounds.reset(bounds, batch.viewport.sh() > batch.viewport.sw());
+    slot.index = index;
+    slot.count = 1;
+    next = index + 1;
+    if (next - first > WINDOW_SIZE) ++first;
+    return nullptr;
 }
 
 }  // namespace tvg

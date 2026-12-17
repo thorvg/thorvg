@@ -39,6 +39,7 @@ enum class GpuOptimizeResult : uint8_t
 bool gpuSmallShape(const RenderShape& shape);
 GpuOptimizeResult gpuOptimize(const RenderShape& shape, const Matrix& matrix, RenderPath& fill, RenderPath& stroke);
 RenderRegion gpuTransformBounds(const RenderRegion& bounds, const Matrix& matrix);
+RenderRegion gpuQuadBounds(const Point& lt, const Point& lb, const Point& rt, const Point& rb);
 bool gpuEdgesCross(const Point& p0, const Point& p1, const Point& p2, const Point& p3);
 bool gpuStrokeDash(const RenderShape& rs, RenderPath& out, const Matrix* transform);
 uint32_t gpuArcSegmentsCnt(float arcAngle, float pixelRadius);
@@ -112,6 +113,90 @@ private:
     }
 
     void updateDir(float value, int8_t& prevDir, uint8_t& changes);
+};
+
+static inline bool gpuNativeBlend(BlendMethod method)
+{
+    return method == BlendMethod::Normal || method == BlendMethod::Screen || method == BlendMethod::Exclusion || method == BlendMethod::Add;
+}
+
+void* gpuReserve(Array<uint8_t>& buffer, uint32_t size, uint32_t& offset);
+uint32_t gpuPush(Array<uint8_t>& buffer, const void* data, uint32_t size);
+void gpuAppendMesh(const Array<Point>& points, const Array<uint32_t>& indices, Point*& dstPoints, uint32_t*& dstIndices, uint32_t base);
+
+struct GpuBatch
+{
+    enum Type : uint8_t
+    {
+        Single,
+        Solid,
+        Image,
+        Stencil
+    };
+
+    Type type = Single;
+    BlendMethod blend = BlendMethod::Normal;
+    uint8_t mode = 0;
+    uint8_t opacity = 255;
+    uint32_t vertexCount = 0;
+    uint32_t indexCount = 0;
+    uintptr_t resource = 0;
+    RenderRegion viewport = {};
+
+    bool compatible(const GpuBatch& rhs) const;
+};
+
+// Track actual draw bounds, including gaps inside their union.
+struct GpuBatchBounds
+{
+    RenderRegion region = {};
+    Array<RenderRegion> regions;
+
+    void reset(const RenderRegion& bounds, bool ySorted);
+    bool intersects(const RenderRegion& bounds) const;
+    void add(const RenderRegion& bounds, bool detailed);
+
+private:
+    uint32_t maxSpan = 0;
+    bool ySorted = false;
+
+    int32_t start(const RenderRegion& bounds) const { return ySorted ? bounds.yMin : bounds.xMin; }
+    uint32_t upperBound(int64_t min) const;
+};
+
+struct GpuBatchScheduler
+{
+    struct Slot
+    {
+        GpuBatch batch;
+        GpuBatchBounds bounds;
+        uint32_t index;
+        uint32_t count;
+
+        const Slot* append(const GpuBatch& draw)
+        {
+            batch.vertexCount += draw.vertexCount;
+            batch.indexCount += draw.indexCount;
+            ++count;
+            return this;
+        }
+    };
+
+    // Try the last task without bounds. On a miss, call schedule() with valid bounds.
+    const Slot* tryAppend(uint32_t index, const GpuBatch& batch);
+    // If schedule() returns nullptr, the caller must append a new task at index.
+    const Slot* schedule(uint32_t index, const GpuBatch& batch, const RenderRegion& bounds);
+    // Reset when switching task lists.
+    void reset() { first = next = 0; }
+    void clear();
+
+private:
+    bool tracksRegions(const Slot& slot) const;
+
+    static constexpr uint32_t WINDOW_SIZE = 8;
+    Slot slots[WINDOW_SIZE];
+    uint32_t first = 0;
+    uint32_t next = 0;
 };
 
 }  // namespace tvg

@@ -203,36 +203,26 @@ bool GlGeometry::tesselateStroke(const RenderShape& rshape)
 
 void GlGeometry::tesselateImage(const RenderSurface* image)
 {
-    fill.clear();
-    fillWorld = true;
-    strokeRenderWidth = 0.0f;
-    fill.vertex.reserve(4 * 2);
-    fill.index.reserve(6);
-
-    auto leftTop = Point{0.f, 0.f} * matrix;
-    auto leftBottom = Point{0.f, float(image->h)} * matrix;
-    auto rightTop = Point{float(image->w), 0.f} * matrix;
-    auto rightBottom = Point{float(image->w), float(image->h)} * matrix;
-
-    auto appendVertex = [&](const Point& pt, float u, float v) {
-        fill.vertex.push(pt);
-        fill.vertex.push({u, v});
-    };
-
-    appendVertex(leftTop, 0.f, 0.f);
-    appendVertex(leftBottom, 0.f, 1.f);
-    appendVertex(rightTop, 1.f, 0.f);
-    appendVertex(rightBottom, 1.f, 1.f);
-
-    fill.index.push(0);
-    fill.index.push(1);
-    fill.index.push(2);
-
-    fill.index.push(2);
-    fill.index.push(1);
-    fill.index.push(3);
-
-    fillBBox = gpuTransformBounds(RenderRegion{0, 0, int32_t(image->w), int32_t(image->h)}, matrix);
+    auto& v = fill.vertex;
+    if (v.empty()) {
+        fillWorld = true;
+        strokeRenderWidth = 0.0f;
+        v.reserve(8);
+        v.count = 8;
+        v[1] = {0.f, 0.f};
+        v[3] = {0.f, 1.f};
+        v[5] = {1.f, 0.f};
+        v[7] = {1.f, 1.f};
+        const uint32_t indices[] = {0, 1, 2, 2, 1, 3};
+        fill.index.reserve(6);
+        fill.index.count = 6;
+        memcpy(fill.index.data, indices, sizeof(indices));
+    }
+    v[0] = Point{0.f, 0.f} * matrix;
+    v[2] = Point{0.f, float(image->h)} * matrix;
+    v[4] = Point{float(image->w), 0.f} * matrix;
+    v[6] = Point{float(image->w), float(image->h)} * matrix;
+    fillBBox = gpuQuadBounds(v[0], v[2], v[4], v[6]);
 }
 
 void GlGeometry::draw(GlRenderTask* task, GlStageBuffer* gpuBuffer, RenderUpdateFlag flag) const
