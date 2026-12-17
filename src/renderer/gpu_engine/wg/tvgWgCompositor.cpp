@@ -352,29 +352,40 @@ void WgCompositor::copyEffectTexture(WgContext& context, WgRenderTarget* dst, co
     wgpuCommandEncoderCopyTextureToTexture(commandEncoder, &texSrc, &texDst, &size);
 }
 
+void WgCompositor::requestPaint(WgRenderSettings& settings, WgSolidFill& solid)
+{
+    if (settings.fillType == WgRenderSettingsType::Solid) solid.colorIdx = stageBufferSolidColor.append(solid.packedColor());
+    else settings.bindGroupIdx = stageBufferPaint.append(settings.settings);
+}
+
+void WgCompositor::requestFill(WgShape* shape)
+{
+    auto& fill = shape->shape;
+    stageBufferGeometry.append(&fill.mesh);
+    requestPaint(fill.setting, fill.solid);
+}
+
+void WgCompositor::requestStroke(WgShape* shape)
+{
+    auto& stroke = shape->stroke;
+    stageBufferGeometry.append(&stroke.mesh);
+    stageBufferGeometry.append(&stroke.bboxMesh);
+    if (stroke.mesh.vbuffer.empty()) return;
+
+    Matrix viewMatrix{2.0f / width, 0.0f, -1.0f, 0.0f, -2.0f / height, 1.0f, 0.0f, 0.0f, 1.0f};
+    WgShaderTypeMat4x4fBlock strokeViewMat{{viewMatrix * shape->transform}, {}};
+    // Test the clip depth during the stroke color draw.
+    strokeViewMat.matrix.mat[14] = 128.0f / 255.0f;
+    shape->strokeViewMatIdx = stageBufferViewMat.append(strokeViewMat);
+    if (stroke.setting.valid) requestPaint(stroke.setting, stroke.solid);
+}
+
 void WgCompositor::requestShape(WgShape* shape)
 {
-    stageBufferGeometry.append(shape);
+    requestFill(shape);
+    requestStroke(shape);
+    stageBufferGeometry.append(&shape->bboxMesh);
 
-    auto& shapeSettings = shape->shape.setting;
-    auto& shapeSolid = shape->shape.solid;
-    if (shapeSettings.fillType == WgRenderSettingsType::Solid) shapeSolid.colorIdx = stageBufferSolidColor.append(shapeSolid.packedColor());
-    else shapeSettings.bindGroupIdx = stageBufferPaint.append(shapeSettings.settings);
-
-    if (!shape->stroke.mesh.vbuffer.empty()) {
-        Matrix viewMatrix{2.0f / width, 0.0f, -1.0f, 0.0f, -2.0f / height, 1.0f, 0.0f, 0.0f, 1.0f};
-        WgShaderTypeMat4x4fBlock strokeViewMat{{viewMatrix * shape->transform}, {}};
-        // Test the clip depth during the stroke color draw.
-        strokeViewMat.matrix.mat[14] = 128.0f / 255.0f;
-        shape->strokeViewMatIdx = stageBufferViewMat.append(strokeViewMat);
-    }
-
-    if (shape->stroke.setting.valid && !shape->stroke.mesh.vbuffer.empty()) {
-        auto& strokeSettings = shape->stroke.setting;
-        auto& strokeSolid = shape->stroke.solid;
-        if (strokeSettings.fillType == WgRenderSettingsType::Solid) strokeSolid.colorIdx = stageBufferSolidColor.append(strokeSolid.packedColor());
-        else strokeSettings.bindGroupIdx = stageBufferPaint.append(strokeSettings.settings);
-    }
     for (auto& p : shape->clips) {
         requestShape((WgShape*)(p));
     }
@@ -433,6 +444,21 @@ void WgCompositor::requestStencilBatch(const Array<WgShape*>& renderShapes, WgSt
     }
 }
 
+void WgCompositor::renderFill(WgContext& context, WgShape* rdata, BlendMethod blendMethod)
+{
+    if (!rdata->shape.setting.valid || rdata->shape.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
+    if (!rdata->clips.empty()) clipShape(context, rdata, blendMethod);
+    else if (blendMethod == BlendMethod::Normal) drawShape(context, rdata);
+    else blendShape(context, rdata, blendMethod);
+}
+
+void WgCompositor::renderStroke(WgContext& context, WgShape* rdata, BlendMethod blendMethod)
+{
+    if (!rdata->stroke.setting.valid || rdata->stroke.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
+    if (blendMethod == BlendMethod::Normal) drawStrokes(context, rdata);
+    else blendStrokes(context, rdata, blendMethod);
+}
+
 void WgCompositor::renderShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod)
 {
     auto clipped = !rdata->clips.empty();
@@ -441,17 +467,9 @@ void WgCompositor::renderShape(WgContext& context, WgShape* rdata, BlendMethod b
         // Clipped custom blends retain normal compositing.
         if (blendMethod != BlendMethod::Screen && blendMethod != BlendMethod::Exclusion && blendMethod != BlendMethod::Add) blendMethod = BlendMethod::Normal;
     }
-    if (rdata->strokeFirst) {
-        if (blendMethod == BlendMethod::Normal) drawStrokes(context, rdata);
-        else blendStrokes(context, rdata, blendMethod);
-    }
-    if (clipped) clipShape(context, rdata, blendMethod);
-    else if (blendMethod == BlendMethod::Normal) drawShape(context, rdata);
-    else blendShape(context, rdata, blendMethod);
-    if (!rdata->strokeFirst) {
-        if (blendMethod == BlendMethod::Normal) drawStrokes(context, rdata);
-        else blendStrokes(context, rdata, blendMethod);
-    }
+    if (rdata->strokeFirst) renderStroke(context, rdata, blendMethod);
+    renderFill(context, rdata, blendMethod);
+    if (!rdata->strokeFirst) renderStroke(context, rdata, blendMethod);
     if (clipped) clearClipPath(context, rdata);
 }
 
@@ -648,7 +666,6 @@ void WgCompositor::drawMeshImage(WgContext& context, WgMesh* meshData)
 
 void WgCompositor::drawShape(WgContext& context, WgShape* rdata)
 {
-    if (!rdata->shape.setting.valid || rdata->shape.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
     auto& settings = rdata->shape.setting;
     auto convex = rdata->convex;
     auto mesh = rdata->convex ? &rdata->shape.mesh : &rdata->bboxMesh;
@@ -682,7 +699,6 @@ void WgCompositor::drawShape(WgContext& context, WgShape* rdata)
 
 void WgCompositor::blendShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod)
 {
-    if (!rdata->shape.setting.valid || rdata->shape.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
     WgRenderSettings& settings = rdata->shape.setting;
     auto backdrop = prepareBackdrop(context, blendMethod);
     // render shape with blend settings
@@ -712,7 +728,6 @@ void WgCompositor::blendShape(WgContext& context, WgShape* rdata, BlendMethod bl
 
 void WgCompositor::clipShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod)
 {
-    if (!rdata->shape.setting.valid || rdata->shape.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
     WgRenderSettings& settings = rdata->shape.setting;
     setScissorRegion(rdata->viewport);
     // setup stencil rules
@@ -759,7 +774,6 @@ void WgCompositor::stencilStrokes(WgContext& context, WgShape* rdata)
 
 void WgCompositor::drawStrokes(WgContext& context, WgShape* rdata)
 {
-    if (!rdata->stroke.setting.valid || rdata->stroke.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
     auto& settings = rdata->stroke.setting;
     auto solid = settings.fillType == WgRenderSettingsType::Solid;
     auto direct = rdata->strokeOverlapFree || (rdata->stroke.solid.opacity == 255 && (solid ? rdata->stroke.solid.color.a == 255 : settings.opaque));
@@ -790,7 +804,6 @@ void WgCompositor::drawStrokes(WgContext& context, WgShape* rdata)
 
 void WgCompositor::blendStrokes(WgContext& context, WgShape* rdata, BlendMethod blendMethod)
 {
-    if (!rdata->stroke.setting.valid || rdata->stroke.mesh.vbuffer.empty() || rdata->viewport.invalid()) return;
     WgRenderSettings& settings = rdata->stroke.setting;
     auto strokeView = stageBufferViewMat[rdata->strokeViewMatIdx];
     auto backdrop = prepareBackdrop(context, blendMethod);
