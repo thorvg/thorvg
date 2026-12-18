@@ -257,10 +257,23 @@ SfntGlyphMetrics* SfntLoader::request(uint32_t code)
 {
     if (code == 0) return nullptr;
 
+    // Loaders lay out text on worker threads, so paints sharing this font may request glyphs at once.
+    // Cached items never move, so the returned pointer stays valid after unlocking.
+    ScopedLock lock(key);
+
     auto it = glyphs.find(code);
     if (it) return &it->val;
     auto& rtgm = glyphs[code];
-    if (reader->convert(rtgm, code, rtgm.path)) return &rtgm;
+    if (reader->convert(rtgm, code, rtgm.path)) {
+        // if no info, calculate it manually, before other threads can see the glyph
+        if (rtgm.bbox.zero() && rtgm.path.bounds(nullptr, rtgm.bbox)) {
+            // convert y since sfnt y coordinates origin is reverted
+            auto temp = rtgm.bbox.min.y;
+            rtgm.bbox.min.y = -rtgm.bbox.max.y;
+            rtgm.bbox.max.y = -temp;
+        }
+        return &rtgm;
+    }
     TVGERR("SFNT", "invalid glyph id, codepoint(0x%x)", code);
     glyphs.remove(code);
     return nullptr;
@@ -658,16 +671,6 @@ bool SfntLoader::metrics(const FontMetrics& fm, const char* ch, GlyphMetrics& ou
     auto scale = (fm.fontSize * FontLoader::DPI) / reader->metrics.unitsPerEm;
     out.advance = glyph->advance * scale;
     out.bearing = glyph->lsb * scale;
-
-    // if no info, calculate it manually
-    if (glyph->bbox.zero()) {
-        if (glyph->path.bounds(nullptr, glyph->bbox)) {
-            // convert y since sfnt y coordinates origin is reverted
-            auto temp = glyph->bbox.min.y;
-            glyph->bbox.min.y = -glyph->bbox.max.y;
-            glyph->bbox.max.y = -temp;
-        }
-    }
     out.min = glyph->bbox.min * scale;
     out.max = glyph->bbox.max * scale;
 
