@@ -218,7 +218,7 @@ struct SwMotionBlur
 
     int count;  // sample count, before merging bilinear taps
     int tapCount;
-    SwPoint extent;
+    SwSize extent;
 };
 
 void effectMotionBlurUpdate(RenderEffectMotionBlur* params, const Matrix& transform)
@@ -269,7 +269,7 @@ void effectMotionBlurUpdate(RenderEffectMotionBlur* params, const Matrix& transf
 bool effectMotionBlurRegion(RenderEffectMotionBlur* params)
 {
     auto data = static_cast<SwMotionBlur*>(params->rd);
-    params->extend = {-data->extent.x, -data->extent.y, data->extent.x, data->extent.y};
+    params->extend = {-data->extent.w, -data->extent.h, data->extent.w, data->extent.h};
     return true;
 }
 
