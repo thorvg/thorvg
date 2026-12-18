@@ -768,7 +768,10 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
   
     RleWorker rw;
     auto cellPool = mpool->cell(tid);
-    auto reqSize = uint32_t(std::max(bbox.w(), bbox.h()) * 0.75f) * sizeof(SwCell);  //experimental decision
+    // experimental decision, but a band is never split below one row: hold a whole row,
+    // a cell per pixel and one at x = -1, with its CellRow
+    auto cells = std::max(uint32_t(std::max(bbox.w(), bbox.h()) * 0.75f), uint32_t(bbox.w()) + 2);
+    auto reqSize = cells * sizeof(SwCell);
 
     // grow by 1.25x and align to multiple of sizeof(SwCell)
     if (reqSize > cellPool->size) {
