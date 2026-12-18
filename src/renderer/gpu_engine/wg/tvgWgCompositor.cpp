@@ -172,9 +172,9 @@ WGPUTextureView WgCompositor::getDepthStencilView(WgContext& context, uint32_t w
     return view;
 }
 
-WgResolveTarget& WgCompositor::getBackdropTarget(WgContext& context, uint32_t width, uint32_t height)
+WgResolveTarget& WgCompositor::getBackdropTarget(WgContext& context, uint32_t width, uint32_t height, bool allowTemp)
 {
-    if (targetTemp0.width == width && targetTemp0.height == height) return targetTemp0;
+    if (allowTemp && targetTemp0.width == width && targetTemp0.height == height) return targetTemp0;
     for (auto& target : backdropTargets) {
         if (target.width == width && target.height == height) return target;
     }
@@ -995,6 +995,58 @@ bool WgCompositor::motionBlur(WgContext& context, const WgRenderTargetState& tar
     endRenderPass();
 
     return true;
+}
+
+void WgCompositor::feather(WgContext& context, const WgRenderTargetState& targetState, const RenderEffectFeather* feather)
+{
+    auto effect = static_cast<WgRenderEffect*>(feather->rd);
+    auto& bounds = targetState.bounds;
+    // All passes use scene-local texel coordinates, including in the full-sized scratch textures.
+    WgShaderTypeEffectParams params{};
+    auto grid = feather->grid(bounds, params.params);
+    auto coarse = grid.w() < bounds.w() || grid.h() < bounds.h();
+    effect->update(context, params);
+
+    pipelines.prepareFeather(context);
+    auto& source = static_cast<WgResolveTarget&>(*targetState.target);
+    auto& result = getBackdropTarget(context, source.width, source.height, false);
+    auto pass = [&](WGPURenderPipeline pipeline, WGPUBindGroup field, WGPUBindGroup color, WgResolveTarget& dst, uint32_t w, uint32_t h, WgResolveTarget* other = nullptr) {
+        WGPURenderPassColorAttachment colors[2]{};
+        colors[0].view = dst.texView;
+        colors[0].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+        colors[0].loadOp = WGPULoadOp_Clear;
+        colors[0].storeOp = WGPUStoreOp_Store;
+        if (other) {
+            colors[1] = colors[0];
+            colors[1].view = other->texView;
+        }
+        const WGPURenderPassDescriptor desc{.colorAttachmentCount = other ? 2u : 1u, .colorAttachments = colors};
+        beginPass(context, desc);
+        wgpuRenderPassEncoderSetScissorRect(renderPassEncoder, 0, 0, w, h);
+        wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipeline);
+        wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, field, 0, nullptr);
+        wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 1, color, 0, nullptr);
+        wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 2, effect->bindGroupParams, 0, nullptr);
+        wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 3, source.bgTexture, 0, nullptr);
+        wgpuRenderPassEncoderDraw(renderPassEncoder, 3, 1, 0, 0);
+        endRenderPass();
+    };
+    pass(pipelines.effectFeatherHorz, source.bgTexture, source.bgTexture, targetTemp0, grid.w(), bounds.h(), &targetTemp1);
+    pass(pipelines.effectFeatherVert, targetTemp0.bgTexture, targetTemp1.bgTexture, result, grid.w(), grid.h());
+    auto output = &result;
+    if (coarse) {
+        pass(pipelines.effectFeatherUp, result.bgTexture, source.bgTexture, targetTemp0, bounds.w(), bounds.h());
+        output = &targetTemp0;
+    }
+    // Exchange equal-sized resolved textures and their views without a GPU copy.
+    if (source.width == output->width && source.height == output->height) {
+        std::swap(source, *output);
+    } else {
+        const WGPUTexelCopyTextureInfo src{.texture = output->texture};
+        const WGPUTexelCopyTextureInfo dst{.texture = source.texture};
+        const WGPUExtent3D size{.width = bounds.w(), .height = bounds.h(), .depthOrArrayLayers = 1};
+        wgpuCommandEncoderCopyTextureToTexture(commandEncoder, &src, &dst, &size);
+    }
 }
 
 bool WgCompositor::gaussianBlur(WgContext& context, const WgRenderTargetState& targetState, const RenderEffectGaussianBlur* blur, WgMesh& mesh)

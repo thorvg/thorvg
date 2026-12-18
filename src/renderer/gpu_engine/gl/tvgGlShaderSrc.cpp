@@ -1122,6 +1122,211 @@ void main()
 }
 )";
 
+// clang-format off
+const char* FEATHER_HORIZONTAL = TVG_COMPOSE_SHADER(
+    uniform highp sampler2D uSrcTexture;
+    layout(std140) uniform Params {
+        vec2 size;
+        vec2 widths;
+        vec2 phase;
+        float bias;
+        float pitch;
+        float upsample;
+    };
+    layout(location = 0) out vec4 field;
+    layout(location = 1) out vec4 color;
+
+    void main()
+    {
+        ivec2 p = ivec2(gl_FragCoord.xy);
+        p.x = clamp(int(float(p.x) * pitch - phase.x), 0, int(size.x) - 1);
+        vec4 sum = texelFetch(uSrcTexture, p, 0);
+        bool inside = sum.a > 0.0;
+        // Only the distance to the opposite class is nonzero. Blue selects its side.
+        float d = 255.0;
+        float side = 0.0;
+        float peak = sum.a;
+        float cap = sum.a;
+        int radius = int(ceil(widths.x));
+        int limit = inside ? max(radius, int(min(255.0, ceil(widths.y + 0.5)))) : radius;
+        int last = int(size.x) - 1;
+        for (int i = 1; i <= limit; ++i) {
+            vec4 l = texelFetch(uSrcTexture, ivec2(max(p.x - i, 0), p.y), 0);
+            vec4 r = texelFetch(uSrcTexture, ivec2(min(p.x + i, last), p.y), 0);
+            float a = max(l.a, r.a);
+            if (d == 255.0 && (inside ? min(l.a, r.a) == 0.0 : a > 0.0)) {
+                d = float(i);
+                side = float(inside ? r.a < l.a : r.a > l.a);
+            }
+            if (i > radius) {
+                if (d < 255.0) break;
+                continue;
+            }
+            float cost = float(i * i);
+            // Keep the peak for narrow strokes and a local bound with a 15 px half-weight
+            // radius so remote opaque pixels cannot dictate a translucent edge's opacity.
+            peak = max(peak, a);
+            cap = max(cap, a * 225.0 / (225.0 + cost));
+            float w = bias / (bias + cost);
+            sum += (l + r) * (w * w);
+        }
+        // Store unassociated color and undo attenuation at the nearest occupied texel.
+        vec2 dx = inside ? vec2(0.0, d) : vec2(d, 0.0);
+        field = vec4(dx / 255.0, side, peak);
+        color = vec4(sum.rgb / max(sum.a, 1e-12), cap * (1.0 + dx.x * dx.x / 225.0));
+    }
+);
+
+const char* FEATHER_VERTICAL = TVG_COMPOSE_SHADER(
+    uniform highp sampler2D uSrcTexture;
+    uniform highp sampler2D uBlrTexture;
+    uniform highp sampler2D uDstTexture;
+    layout(std140) uniform Params {
+        vec2 size;
+        vec2 widths;
+        vec2 phase;
+        float bias;
+        float pitch;
+        float upsample;
+    };
+    out vec4 FragColor;
+
+    vec4 tint(ivec2 p, float x, float dy2, inout float cap)
+    {
+        vec4 c = texelFetch(uDstTexture, p, 0);
+        float cost = dy2 + x * x;
+        cap = max(cap, c.a / (225.0 + cost));
+        float w = 1.0 / (bias + cost);
+        return vec4(c.rgb, 1.0) * (w * w * c.a);
+    }
+
+    // Keep the original premultiplied color for existing coverage.
+    vec4 cover(vec4 src, vec4 halo)
+    {
+        if (halo.a < src.a) return widths.y > 0.0 ? src * (halo.a / src.a) : src;
+        if (widths.x == 0.0 || halo.a == 0.0) return src;
+        return src + halo * (1.0 - src.a / halo.a);
+    }
+
+    vec4 resolve(vec4 src, ivec2 p, float ceiling)
+    {
+        vec4 c = texelFetch(uBlrTexture, p, 0);
+        if (c.r == 1.0 && c.a == 0.0) return src * c.g;
+        if (c.a > ceiling) return src * (ceiling / src.a);
+        return cover(src, c);
+    }
+
+    // Keep the opacity of translucent interiors even when the grid straddles an edge.
+    bool interior(ivec2 p, ivec2 last)
+    {
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                if (texelFetch(uSrcTexture, clamp(p + ivec2(x, y), ivec2(0), last), 0).a == 0.0) return false;
+            }
+        }
+        return true;
+    }
+
+    void main()
+    {
+        ivec2 p = ivec2(gl_FragCoord.xy);
+        ivec2 last = ivec2(size) - 1;
+        if (upsample > 0.0) {
+            vec4 src = texelFetch(uSrcTexture, p, 0);
+            // An untagged sample can be at most one cell diagonal inside the edge.
+            float ceiling = 1.0;
+            if (src.a > 0.0 && src.a < 1.0 && interior(p, last)) {
+                float span = ceil(pitch);
+                ceiling = src.a * smoothstep(-widths.x, widths.y, sqrt(2.0) * span - 0.5);
+            }
+            // Anchor the reduced grid at the same top-left texel as WebGPU.
+            p.y = last.y - p.y;
+            vec2 cell = floor((vec2(p) + phase) / pitch);
+            vec2 start = max(floor(cell * pitch - phase), vec2(0.0));
+            vec2 end = min(floor((cell + 1.0) * pitch - phase), vec2(last));
+            vec2 t = (vec2(p) - start) / max(end - start, vec2(1.0));
+            ivec2 a = ivec2(cell);
+            ivec2 b = min(a + 1, ivec2(ceil((vec2(last) + phase) / pitch)));
+            vec4 top = mix(resolve(src, a, ceiling), resolve(src, ivec2(b.x, a.y), ceiling), t.x);
+            vec4 bottom = mix(resolve(src, ivec2(a.x, b.y), ceiling), resolve(src, b, ceiling), t.x);
+            FragColor = mix(top, bottom, t.y);
+            return;
+        }
+        bool coarse = pitch > 1.0;
+        ivec2 center = clamp(ivec2(vec2(p) * pitch - phase), ivec2(0), last);
+        if (coarse) center.y = last.y - center.y;
+        p.y = center.y;
+        vec4 src = texelFetch(uSrcTexture, center, 0);
+        bool inside = src.a > 0.0;
+        if ((!coarse && widths.y == 0.0 && src.a == 1.0) || (widths.x == 0.0 && !inside)) {
+            FragColor = src;
+            return;
+        }
+
+        // Minimize dx squared + dy squared across rows. The nearest offset also
+        // identifies the source samples needed to recover subpixel coverage.
+        vec4 row = texelFetch(uBlrTexture, p, 0);
+        float best = (inside ? row.g : row.r) * 255.0;
+        vec2 delta = vec2(row.b > 0.0 ? best : -best, 0.0);
+        best *= best;
+        float peak = row.a;
+        float cap = 0.0;
+        bool spread = widths.x > 0.0 && (coarse || src.a < 1.0);
+        vec4 sum = spread ? tint(p, row.r * 255.0, 0.0, cap) : src;
+        int radius = int(ceil(inside && !coarse ? min(3.0, widths.x) : widths.x));
+        int limit = inside ? max(radius, int(min(255.0, ceil(widths.y + 0.5)))) : radius;
+        for (int i = 1; i <= limit; ++i) {
+            float cost = float(i * i);
+            if (i > radius && cost >= best) break;
+            ivec2 u = ivec2(p.x, min(p.y + i, last.y));
+            ivec2 v = ivec2(p.x, max(p.y - i, 0));
+            vec4 l = texelFetch(uBlrTexture, u, 0);
+            vec4 r = texelFetch(uBlrTexture, v, 0);
+            bool up = inside ? l.g < r.g : l.r < r.r;
+            float x = (inside ? min(l.g, r.g) : min(l.r, r.r)) * 255.0;
+            if (cost + x * x < best) {
+                best = cost + x * x;
+                delta = vec2((up ? l.b : r.b) > 0.0 ? x : -x, up ? i : -i);
+            }
+            if (spread && i <= radius) {
+                peak = max(peak, max(l.a, r.a));
+                sum += tint(u, l.r * 255.0, cost, cap);
+                sum += tint(v, r.r * 255.0, cost, cap);
+            }
+        }
+
+        // Recover the partial coverage of the last occupied texel along the dominant axis.
+        vec2 axis = abs(delta.x) > abs(delta.y) ? vec2(sign(delta.x), 0.0) : vec2(0.0, sign(delta.y));
+        ivec2 q = center + ivec2(roundEven(delta)) - (inside ? ivec2(axis) : ivec2(0));
+        float edge = texelFetch(uSrcTexture, clamp(q, ivec2(0), last), 0).a;
+        float back = texelFetch(uSrcTexture, clamp(q + ivec2(inside ? -axis : axis), ivec2(0), last), 0).a;
+        float d = sqrt(best);
+        float a = src.a;
+        if (!inside) {
+            float alpha = max(edge, back);
+            // Give an antialiased tip two more pixels to reach its local peak.
+            float pad = alpha < cap * (225.0 + best) * 0.95 ? 2.0 : 0.0;
+            a = max(alpha, min(peak, cap * (225.0 + (d + pad) * (d + pad))));
+        } else if (spread && (coarse || best < 3.0)) {
+            // At full resolution, adjust coverage only alongside a transparent texel.
+            a = max(a, max(back, min(peak, cap * 225.0)));
+        }
+        d = (inside ? d - 0.5 : 0.5 - d) - max(0.0, 1.0 - edge / max(a, 1e-6));
+        float fade = smoothstep(-widths.x, widths.y, d);
+        // When the entire cell is inside, tag the fade with an impossible premultiplied
+        // color. Reconstruction can then keep the original texture and opacity variations.
+        float span = ceil(pitch);
+        if (coarse && inside && best > 2.0 * span * span) {
+            FragColor = vec4(1.0, fade, 0.0, 0.0);
+            return;
+        }
+        vec4 halo = vec4(sum.rgb / max(sum.a, 1e-16), 1.0) * (a * fade);
+        FragColor = coarse ? halo : mix(src, cover(src, halo), min(1.0, widths.x + widths.y));
+    }
+);
+
+// clang-format on
+
 const char* EFFECT_DROPSHADOW = R"(
 uniform sampler2D uSrcTexture;
 uniform sampler2D uBlrTexture;
