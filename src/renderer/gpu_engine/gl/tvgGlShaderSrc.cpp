@@ -1004,6 +1004,7 @@ layout(std140) uniform Gaussian {
 
 layout(std140) uniform Viewport {
     vec4 vp;
+    vec4 padding;
 } uViewport;
 
 in vec2 vUV;
@@ -1027,17 +1028,20 @@ void main()
     // Clamp the kernel range once so edge pixels skip taps outside the valid viewport.
     int first = max(-radius, int(ceil(uViewport.vp.y - gl_FragCoord.y)));
     int last = min(radius, int(ceil(uViewport.vp.w - gl_FragCoord.y)) - 1);
-    int remainder = first % quality;
-    if (remainder < 0) remainder += quality;
-    if (remainder > 0) first += quality - remainder;
+    int lower = uViewport.padding.y > 0.0 ? -radius : first;
+    int upper = uViewport.padding.w > 0.0 ? radius : last;
+    first += (-first) % quality;
     vec2 coord = vUV + texelStep * float(first);
     vec2 sampleStep = texelStep * float(quality);
-    for (int y = first; y <= last; y += quality) {
+    int y = first;
+    for (; y <= last; y += quality) {
         float weight = gaussian(float(y), sigma);
         colorSum += texture(uSrcTexture, coord) * weight;
         weightSum += weight;
         coord += sampleStep;
     }
+    for (int i = first - quality; i >= lower; i -= quality) weightSum += gaussian(float(i), sigma);
+    for (; y <= upper; y += quality) weightSum += gaussian(float(y), sigma);
     FragColor = weightSum > 0.0 ? colorSum / weightSum : texture(uSrcTexture, vUV);
 } 
 )";
@@ -1053,6 +1057,7 @@ layout(std140) uniform Gaussian {
 
 layout(std140) uniform Viewport {
     vec4 vp;
+    vec4 padding;
 } uViewport;
 
 in vec2 vUV;
@@ -1076,17 +1081,20 @@ void main()
     // Clamp the kernel range once so edge pixels skip taps outside the valid viewport.
     int first = max(-radius, int(ceil(uViewport.vp.x - gl_FragCoord.x)));
     int last = min(radius, int(ceil(uViewport.vp.z - gl_FragCoord.x)) - 1);
-    int remainder = first % quality;
-    if (remainder < 0) remainder += quality;
-    if (remainder > 0) first += quality - remainder;
+    int lower = uViewport.padding.x > 0.0 ? -radius : first;
+    int upper = uViewport.padding.z > 0.0 ? radius : last;
+    first += (-first) % quality;
     vec2 coord = vUV + texelStep * float(first);
     vec2 sampleStep = texelStep * float(quality);
-    for (int x = first; x <= last; x += quality) {
+    int x = first;
+    for (; x <= last; x += quality) {
         float weight = gaussian(float(x), sigma);
         colorSum += texture(uSrcTexture, coord) * weight;
         weightSum += weight;
         coord += sampleStep;
     }
+    for (int i = first - quality; i >= lower; i -= quality) weightSum += gaussian(float(i), sigma);
+    for (; x <= upper; x += quality) weightSum += gaussian(float(x), sigma);
     FragColor = weightSum > 0.0 ? colorSum / weightSum : texture(uSrcTexture, vUV);
 } 
 )";
