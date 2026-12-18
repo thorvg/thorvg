@@ -67,3 +67,9 @@ option('extra',
    choices: ['', 'opengl_es', 'lottie_exp', 'openmp', 'all'],
    value: ['openmp'],
    description: 'Enable support for extra options')
+
+option('precision',
+   type: 'combo',
+   choices: ['32', '64'],
+   value: '32',
+   description: 'Select the integer coordinate size of the CPU engine in bits. 64 extends the coordinate range')

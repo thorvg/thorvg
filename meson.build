@@ -51,6 +51,11 @@ if get_option('partial')
   config_h.set10('THORVG_PARTIAL_RENDER_SUPPORT', true)
 endif
 
+# Precision
+if get_option('precision') == '64'
+  config_h.set10('THORVG_64BIT_SUPPORT', true)
+endif
+
 # Loaders
 all_loaders = get_option('loaders').contains('all')
 svg_loader = all_loaders or get_option('loaders').contains('svg')
@@ -194,6 +199,7 @@ summary(
     'Multi-Tasking': get_option('threads'),
     'Custom Allocator': get_option('allocator'),
     'Partial Rendering': get_option('partial'),
+    'Precision': get_option('precision') + '-bit',
     'SIMD': simd_type,
     'Log Message': get_option('log'),
     'Tests': tests

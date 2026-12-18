@@ -40,7 +40,7 @@ struct SwSurface;
 
 struct SwPoint
 {
-    int32_t x, y;
+    int_t x, y;
 
     SwPoint& operator-=(const SwPoint& rhs)
     {

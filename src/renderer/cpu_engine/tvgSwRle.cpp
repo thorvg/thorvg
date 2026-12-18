@@ -253,11 +253,11 @@ struct RleWorker
 
 static inline SwPoint UPSCALE(const SwPoint& pt)
 {
-    return {int32_t(((unsigned long) pt.x) << (PIXEL_BITS - 6)), int32_t(((unsigned long) pt.y) << (PIXEL_BITS - 6))};
+    return {pt.x * (1 << (PIXEL_BITS - 6)), pt.y * (1 << (PIXEL_BITS - 6))};
 }
 
 
-static inline int32_t TRUNC(const int32_t x)
+static inline int_t TRUNC(const int_t x)
 {
     return  x >> PIXEL_BITS;
 }
@@ -279,7 +279,7 @@ static inline SwPoint FRACT(const SwPoint& pt)
 // Approximate sqrt(x*x+y*y) using the `alpha max plus beta min' algorithm.
 // We use alpha = 1, beta = 3/8, giving us results with a largest error
 // less than 7% compared to the exact value.
-static inline int32_t HYPOT(SwPoint pt)
+static inline int_t HYPOT(SwPoint pt)
 {
     if (pt.x < 0) pt.x = -pt.x;
     if (pt.y < 0) pt.y = -pt.y;
@@ -288,7 +288,7 @@ static inline int32_t HYPOT(SwPoint pt)
 
 static void _splitCubic(SwPoint* base)
 {
-    int32_t a, b, c, d;
+    int_t a, b, c, d;
 
     base[6].x = base[3].x;
     c = base[1].x;
@@ -400,7 +400,7 @@ static void _sweep(RleWorker& rw)
 
 static SwCell* _findCell(RleWorker& rw)
 {
-    auto x = rw.cellPos.x;
+    auto x = static_cast<int32_t>(rw.cellPos.x);
 
     // seek the gap (prev->x < x <= next->x) from the latest cell,
     //  contours mostly revisit nearby cells
@@ -478,7 +478,11 @@ static bool _setCell(RleWorker& rw, SwPoint pos)
         rw.area = rw.cover = 0;
         rw.cellPos = pos;
     }
+#ifdef THORVG_64BIT_SUPPORT
+    rw.invalid = ((uint64_t)pos.y >= (uint64_t)rw.cellYCnt || pos.x >= rw.cellXCnt);
+#else
     rw.invalid = ((unsigned)pos.y >= (unsigned)rw.cellYCnt || pos.x >= rw.cellXCnt);
+#endif
 
     return true;
 }
@@ -654,7 +658,7 @@ static bool _cubicTo(RleWorker& rw, const SwPoint& ctrl1, const SwPoint& ctrl2, 
     auto min = arc[0].y;
     auto max = arc[0].y;
 
-    int32_t y;
+    int_t y;
     for (auto i = 1; i < 4; ++i) {
         y = arc[i].y;
         if (y < min) min = y;
