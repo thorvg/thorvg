@@ -30,21 +30,23 @@
 
 struct GlRenderPass
 {
-    GlRenderPass(GlRenderTarget* fbo);
-    GlRenderPass(GlRenderPass&& other);
+    GlRenderPass(GlRenderTarget* fbo, GlPrograms& programs, GlStageBuffer& gpuBuffer, GpuBatchScheduler& scheduler);
+    GlRenderPass(const GlRenderPass&) = delete;
     ~GlRenderPass();
 
     void addRenderTask(GlRenderTask* task);
+    void addSolid(const GlGeometry& geometry, const RenderColor& color, BlendMethod blend, int32_t depth, const RenderRegion& bounds, const RenderRegion& viewport);
+    void addPrimitive(const GlShape& shape, RenderUpdateFlag flag, GlStencilMode mode, GlStencilCoverTask::Item& item);
+    void addImage(const GlImage& image, BlendMethod blend, int32_t depth, const RenderRegion& bounds);
 
-    GlRenderTask* takeLastTask() { return mTasks.empty() ? nullptr : mTasks.pick(); }
     bool isEmpty() const { return fbo == nullptr; }
-    GlRenderTask* lastTask() const { return mTasks.empty() ? nullptr : mTasks.last(); }
     GLuint getFboId() { return fbo->fbo; }
     GLuint getTextureId() { return fbo->colorTex; }
     const RenderRegion& getViewport() const { return fbo->viewport; }
     uint32_t getFboWidth() const { return fbo->width; }
     uint32_t getFboHeight() const { return fbo->height; }
     const Matrix& getViewMatrix() const { return mViewMatrix; }
+    Matrix getViewMatrix(const GlGeometry& geometry, RenderUpdateFlag flag) const;
     int nextDrawDepth() { return ++mDrawDepth; }
     void setDrawDepth(int32_t depth) { mDrawDepth = depth; }
 
@@ -54,6 +56,7 @@ struct GlRenderPass
         int32_t maxDepth = mDrawDepth + 1;
 
         for (uint32_t i = 0; i < mTasks.count; i++) {
+            mTasks[i]->stage(mGpuBuffer);
             mTasks[i]->normalizeDrawDepth(maxDepth);
         }
 
@@ -66,6 +69,11 @@ struct GlRenderPass
     GlRenderTarget* fbo;
 
 private:
+    void addBatch(GpuBatch& batch, const GlBatchTask::Item& item, int32_t depth, const RenderRegion& bounds);
+
+    GlPrograms& mPrograms;
+    GlStageBuffer& mGpuBuffer;
+    GpuBatchScheduler& mScheduler;
     Array<GlRenderTask*> mTasks = {};
     int32_t mDrawDepth = 0;
     Matrix mViewMatrix = {};

@@ -76,11 +76,19 @@ struct GlRenderTask
         program(program), blendMethod(blendMethod) {}
 
     virtual ~GlRenderTask() = default;
-    virtual void run(GlStateCache& state);
+    virtual void stage(GlStageBuffer&) {}
+    virtual void run(GlStateCache& state) { draw(state, viewport); }
+
+    void draw(GlStateCache& state, const RenderRegion& scissor);
 
     void addVertexLayout(const GlVertexLayout& layout);
-    void setVertexColor(float r, float g, float b, float a);
+    void setVertexColor(const RenderColor& color)
+    {
+        vertexColor = color;
+        useVertexColor = true;
+    }
     void addBindResource(const GlBindingResource& binding);
+    void bindImage(GlStageBuffer& gpuBuffer, GLuint texture, uint8_t opacity, GlShaderUniform sampler = GlShaderUniform::Texture);
     void setDrawRange(uint32_t offset, uint32_t count);
     void setViewport(const RenderRegion& viewport);
     void setDrawDepth(int32_t depth) { drawDepth = static_cast<float>(depth); }
@@ -98,26 +106,68 @@ struct GlRenderTask
     uint32_t indexOffset = 0;
     Array<GlVertexLayout> vertexLayout;
     Array<GlBindingResource> bindResources;
-    uint32_t arrayOffset = 0;
-    GLenum arrayMode = GL_TRIANGLES;
     Matrix viewMatrix = {};
-    float vertexColor[4] = {0.f, 0.f, 0.f, 0.f};
+    RenderColor vertexColor = {};
     bool useViewMatrix = false;
     bool useVertexColor = false;
     bool useDrawArrays = false;
     BlendMethod blendMethod = BlendMethod::Normal;
 };
 
+struct GlBatchTask : GlRenderTask
+{
+    struct Item
+    {
+        const GlGeometry* geometry;
+        RenderColor color;
+    };
+
+    GlBatchTask(GlProgram* program, const GpuBatch& batch, const Item& first) :
+        GlRenderTask(program, batch.blend), first(first), image(batch.type == GpuBatch::Image) {}
+
+    void append(const Item& item, const GpuBatchScheduler::Slot& slot);
+    void stage(GlStageBuffer& gpuBuffer) override;
+    void run(GlStateCache& state) override;
+
+private:
+    Item first;
+    Array<Item> items;
+    uint32_t vertexCount = 0;
+    bool image;
+};
+
 struct GlStencilCoverTask : GlRenderTask
 {
-    GlStencilCoverTask(GlRenderTask* stencil, GlRenderTask* cover, GlStencilMode mode);
-    ~GlStencilCoverTask();
+    struct Item
+    {
+        const GlGeometryBuffer* stencilBuffer;
+        GlRenderTask* cover = nullptr;
+        Matrix viewMatrix;
+        RenderRegion bbox;
+        RenderRegion viewport;
+        RenderRegion viewBounds;
+        int32_t drawDepth;
+        RenderColor color = {};
+        BlendMethod blendMethod;
+        bool hasColor = false;
 
+        Item(int32_t depth, BlendMethod blend) : drawDepth(depth), blendMethod(blend) {}
+    };
+
+    GlStencilCoverTask(GlProgram* stencilProgram, GlProgram* colorProgram, GlStencilMode mode) :
+        GlRenderTask(nullptr), stencilProgram(stencilProgram), colorProgram(colorProgram), stencilMode(mode) {}
+    ~GlStencilCoverTask() override;
+
+    void stage(GlStageBuffer& gpuBuffer) override;
+    void stage(GlStageBuffer& gpuBuffer, const Item* batch, uint32_t count);
     void run(GlStateCache& state) override;
     void normalizeDrawDepth(int32_t maxDepth) override;
 
+    Array<Item> items;
     Array<GlRenderTask*> stencilTasks;
     Array<GlRenderTask*> coverTasks;
+    GlProgram* stencilProgram = nullptr;
+    GlProgram* colorProgram = nullptr;
     GlStencilMode stencilMode;
 };
 
