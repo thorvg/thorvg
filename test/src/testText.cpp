@@ -209,6 +209,48 @@ TEST_CASE("Text Styles", "[tvgText]")
     Initializer::term();
 }
 
+TEST_CASE("Text Outline Order", "[tvgText]")
+{
+    Initializer::init();
+    {
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        uint32_t over[100 * 100] = {};
+        uint32_t under[100 * 100] = {};
+        uint32_t duplicated[100 * 100] = {};
+
+        REQUIRE(Text::load(TEST_DIR "/PublicSans-Regular.ttf") == Result::Success);
+
+        auto text = Text::gen();
+        REQUIRE(text->font("PublicSans-Regular") == Result::Success);
+        REQUIRE(text->size(60) == Result::Success);
+        REQUIRE(text->text("TV") == Result::Success);
+        REQUIRE(text->fill(255, 255, 255) == Result::Success);
+        REQUIRE(text->outline(8, 255, 0, 0) == Result::Success);
+        REQUIRE(canvas->add(text) == Result::Success);
+
+        auto render = [&](uint32_t* buffer) {
+            REQUIRE(canvas->target(buffer, 100, 100, 100, ColorSpace::ARGB8888) == Result::Success);
+            REQUIRE(canvas->update() == Result::Success);
+            REQUIRE(canvas->draw(true) == Result::Success);
+            REQUIRE(canvas->sync() == Result::Success);
+        };
+
+        // The outline over the fill (the initial option), then under it: the fill covers its inner half.
+        render(over);
+        REQUIRE(text->order(true) == Result::Success);
+        render(under);
+        REQUIRE(memcmp(over, under, sizeof(over)) != 0);
+
+        // A duplicate keeps the order.
+        auto dup = static_cast<Text*>(text->duplicate());
+        REQUIRE(canvas->remove(text) == Result::Success);
+        REQUIRE(canvas->add(dup) == Result::Success);
+        render(duplicated);
+        REQUIRE(memcmp(under, duplicated, sizeof(under)) == 0);
+    }
+    Initializer::term();
+}
+
 TEST_CASE("Text Layout", "[tvgText]")
 {
     Initializer::init();
