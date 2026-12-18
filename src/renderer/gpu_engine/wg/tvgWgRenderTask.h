@@ -60,8 +60,9 @@ struct WgBatchTask : WgRenderTask
 {
     Array<WgShape*> shapes;
     WgShapeBatchRange range;
+    BlendMethod blendMethod;
 
-    WgBatchTask(WgShape* first);
+    WgBatchTask(WgShape* first, BlendMethod blendMethod);
     void append(WgShape* shape, const GpuBatchScheduler::Slot& slot);
     void stage(WgCompositor& compositor) override;
     void run(WgContext& context, WgCompositor& compositor) override;
