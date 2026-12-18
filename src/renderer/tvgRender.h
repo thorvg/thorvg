@@ -37,6 +37,8 @@ namespace tvg
 using RenderData = void*;
 using RenderColor = tvg::RGBA;
 using pixel_t = uint32_t;
+using word_t = intptr_t;
+using uword_t = uintptr_t;
 
 #define DASH_PATTERN_THRESHOLD 0.001f
 
