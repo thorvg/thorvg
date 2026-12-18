@@ -261,7 +261,8 @@ bool LottieLoader::apply(uint32_t slotcode, bool byDefault)
 {
     if (curSlot == slotcode) return true;
 
-    if (!ready() || comp->slots.empty()) return false;
+    //byDefault: prepare() applying the file's own slots, inside the queued work
+    if (!ready(!byDefault) || comp->slots.empty()) return false;
 
     auto applied = false;
 
@@ -289,7 +290,7 @@ bool LottieLoader::apply(uint32_t slotcode, bool byDefault)
 
 bool LottieLoader::del(uint32_t slotcode, bool byDefault)
 {
-    if (comp->slots.empty() || slotcode == 0 || !ready()) return false;
+    if (slotcode == 0 || !ready(!byDefault) || comp->slots.empty()) return false;
 
     // Search matching value and remove
     INLIST_SAFE_FOREACH(this->slots, slot) {
@@ -311,7 +312,7 @@ bool LottieLoader::del(uint32_t slotcode, bool byDefault)
 
 uint32_t LottieLoader::gen(const char* slots, bool byDefault)
 {
-    if (!slots || !ready() || comp->slots.empty()) return 0;
+    if (!slots || !ready(!byDefault) || comp->slots.empty()) return 0;
 
     //parsing slot json
     auto temp = byDefault ? slots : duplicate(slots);
@@ -448,13 +449,12 @@ bool LottieLoader::segment(const char* marker, float& begin, float& end)
 }
 
 
-bool LottieLoader::ready()
+bool LottieLoader::ready(bool wait)
 {
-    {
-        ScopedLock lock(key);
-        if (comp) return true;
-    }
-    done();
+    //Wait for any queued work (the first parse, or a frame build) before the
+    //caller touches the composition. Cheap when nothing is pending. Only
+    //prepare() passes false: it runs inside that work, and would wait on itself.
+    if (wait) done();
     return comp ? true : false;
 }
 
