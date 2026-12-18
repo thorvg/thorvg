@@ -80,7 +80,7 @@ If your program includes the main renderer, you can seamlessly utilize ThorVG AP
 </p>
 
 ### CPU Rasterization
-ThorVG is optimized for CPU-based rasterization, with a strong focus on vector rendering in environments where GPU resources are limited, unavailable, or intentionally avoided. In representative CPU benchmarks, ThorVG demonstrates **an average of ~2.9× faster performance** to a widely-used vector graphics engine across common vector rendering workloads. The advantage is particularly clear in geometry-heavy scenarios such as rectangles, strokes, rotations, and circle rendering.
+ThorVG is optimized for CPU-based rasterization, with a strong focus on vector rendering in environments where GPU resources are limited, unavailable, or intentionally avoided. In representative CPU benchmarks, ThorVG delivers **2.09× the performance** of Skia (geometric mean) across common vector rendering workloads. The advantage is particularly pronounced in geometry-heavy scenarios involving rectangles, strokes, transformations, and circles, with performance gains of up to 6.59×.
 
 #### SIMD Acceleration
 
@@ -96,7 +96,7 @@ ThorVG provides native SIMD acceleration through **AVX2 (x86/x64)** and **NEON (
 - Image filtering was performed using bilinear interpolation.
 - Test Platform: Apple M2 Pro (macOS 26)
 - Render size: 2560 × 1440 (2K) for each test case
-- Versions: ThorVG v1.1, Skia v148
+- Versions: ThorVG v1.2, Skia v148
 
 <p align="center">
   <img width="800" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_stress.png">
@@ -131,18 +131,22 @@ Today, ThorVG provides its own implementation of multiple rendering backends, al
 - WebGL
 - WebGPU
 
-ThorVG is particularly ahead of the curve in the web ecosystem. WebGPU introduces a next-generation graphics API comparable to Vulkan, providing low-overhead GPU access and modern graphics capabilities. This enables more aggressive optimization strategies while preserving feature parity with other ThorVG backends. All vector rendering features are fully supported on the WebGPU backend, ensuring a consistent rendering experience across platforms.
+#### High-Performance GPU Rendering
 
-Beyond feature completeness, the WebGPU backend also delivers substantial performance improvements over the OpenGL backend in many rendering workloads. Internal benchmarks show up an average of approximately **1.8× higher** rendering throughput, with the largest gains observed in stroke rendering, gradients, and image rendering. Even for general vector rendering, WebGPU consistently maintains higher performance while producing identical visual output.
+ThorVG is optimized for GPU-accelerated vector rendering through its OpenGL backend, with a strong focus on efficient rendering across diverse graphics workloads. In representative OpenGL benchmarks, ThorVG delivers 1.68× the performance of Skia (geometric mean) across common vector rendering workloads. The advantage is particularly pronounced in rectangle rendering, gradient fills, strokes, and image rendering, with **speedups of up to 2.30×**.
 
 <p align="center">
-  <img width="1900" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_gpu_performance.png">
+  <img width="1900" height="auto" alt="image" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_gpu_performance.png">
 </p>
 
 > [!NOTE]
-> Benchmark results were obtained using [ThorVG's benchmark application](https://github.com/thorvg/thorvg.benchmark) on Apple M1. Actual performance may vary depending on the hardware, operating system, graphics driver, and rendering workload.
+> Benchmark results were obtained using [ThorVG's benchmark application](https://github.com/thorvg/thorvg.benchmark) on Apple M2. Actual performance may vary depending on the hardware, operating system, graphics driver, and rendering workload.
 
-Furthermore, by abstracting native graphics APIs such as Metal, Vulkan, and DirectX through WebGPU, ThorVG provides a single rendering interface that seamlessly scales across desktop, mobile, and web environments. This architecture allows applications to benefit from modern GPU capabilities without requiring platform-specific rendering code.
+#### Next-Generation WebGPU Rendering
+
+ThorVG is particularly ahead of the curve in the web ecosystem. WebGPU introduces a next-generation graphics API comparable to Vulkan, providing low-overhead GPU access and modern graphics capabilities. This enables more aggressive optimization strategies while preserving feature parity with other ThorVG backends. All vector rendering features are fully supported on the WebGPU backend, ensuring a consistent rendering experience across platforms.
+
+By abstracting native graphics APIs such as Metal, Vulkan, and DirectX through WebGPU, ThorVG provides a single rendering interface that seamlessly scales across desktop, mobile, and web environments. This architecture allows applications to benefit from modern GPU capabilities without requiring platform-specific rendering code.
 
 <p align="center">
   <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_webgpu.png">
