@@ -499,6 +499,8 @@ struct LottieText : LottieObject, LottieRenderPooler<tvg::Shape>
     LottieTextFollowPath* follow = nullptr;
     Array<LottieTextRange*> ranges;
 
+    tvg::Text* paint(const TextDocument& doc, const AssetResolver* resolver);
+
     ~LottieText()
     {
         for (auto& p : ranges) delete (p);

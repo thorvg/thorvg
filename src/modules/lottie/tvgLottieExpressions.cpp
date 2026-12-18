@@ -470,6 +470,51 @@ static jerry_value_t _effect(const jerry_call_info_t* info, const jerry_value_t 
     return obj;
 }
 
+static jerry_value_t _sourceRectAtTime(const jerry_call_info_t* info, const jerry_value_t args[], const jerry_length_t argsCnt)
+{
+    auto data = static_cast<ExpContent*>(jerry_object_get_native_ptr(info->function, &freeCb));
+    auto layer = static_cast<LottieLayer*>(data->obj);
+
+    // TODO: support the other layer types and the glyph-embedded fonts
+    if (layer->type != LottieLayer::Text || layer->children.empty()) return jerry_undefined();
+    auto text = static_cast<LottieText*>(layer->children.first());
+    if (text->font && text->font->origin == LottieFont::Origin::Local && !text->font->chars.empty()) return jerry_undefined();
+
+    auto frameNo = (argsCnt > 0) ? data->exp->comp->frameAtTime(_number(args[0])) : data->frameNo;
+    auto& doc = text->doc(frameNo);
+    if (!doc.text) return jerry_undefined();
+
+    // measure the text paint as the builder lays it out, since the layer may not be built yet in this frame
+    auto paint = text->paint(doc, nullptr);
+    if (!paint) return jerry_undefined();
+
+    auto obj = jerry_undefined();
+    float x, y, w, h;
+
+    if (paint->bounds(&x, &y, &w, &h) == Result::Success) {
+        obj = jerry_object();
+
+        auto top = jerry_number(y);
+        jerry_object_set_sz(obj, "top", top);
+        jerry_value_free(top);
+
+        auto left = jerry_number(x);
+        jerry_object_set_sz(obj, "left", left);
+        jerry_value_free(left);
+
+        auto width = jerry_number(w);
+        jerry_object_set_sz(obj, EXP_WIDTH, width);
+        jerry_value_free(width);
+
+        auto height = jerry_number(h);
+        jerry_object_set_sz(obj, EXP_HEIGHT, height);
+        jerry_value_free(height);
+    }
+    Paint::rel(paint);
+
+    return obj;
+}
+
 static void _buildLayer(jerry_value_t context, float frameNo, LottieLayer* layer, LottieRootLayer* comp, LottieExpression* exp)
 {
     auto width = jerry_number(layer->w);
@@ -555,7 +600,7 @@ static void _buildLayer(jerry_value_t context, float frameNo, LottieLayer* layer
     jerry_value_free(toComp);
 
     //content("name"), #look for the named property from a layer
-    auto data = _expcontent(exp, frameNo, layer, 2);
+    auto data = _expcontent(exp, frameNo, layer, 3);
 
     auto content = jerry_function_external(_content);
     jerry_object_set_sz(context, EXP_CONTENT, content);
@@ -566,6 +611,11 @@ static void _buildLayer(jerry_value_t context, float frameNo, LottieLayer* layer
     jerry_object_set_sz(context, EXP_EFFECT, effect);
     jerry_object_set_native_ptr(effect, &freeCb, data);
     jerry_value_free(effect);
+
+    auto sourceRectAtTime = jerry_function_external(_sourceRectAtTime);
+    jerry_object_set_sz(context, "sourceRectAtTime", sourceRectAtTime);
+    jerry_object_set_native_ptr(sourceRectAtTime, &freeCb, data);
+    jerry_value_free(sourceRectAtTime);
 }
 
 
