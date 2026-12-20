@@ -133,7 +133,7 @@ Today, ThorVG provides its own implementation of multiple rendering backends, al
 
 #### High-Performance GPU Rendering
 
-ThorVG is optimized for GPU-accelerated vector rendering through its OpenGL backend, with a strong focus on efficient rendering across diverse graphics workloads. In representative OpenGL benchmarks, ThorVG delivers 1.68× the performance of Skia (geometric mean) across common vector rendering workloads. The advantage is particularly pronounced in rectangle rendering, gradient fills, strokes, and image rendering, with **speedups of up to 2.30×**.
+ThorVG is optimized for GPU-accelerated vector rendering through its OpenGL backend, with a strong focus on efficient rendering across diverse graphics workloads. In representative OpenGL benchmarks, ThorVG delivers 1.68× the performance of Skia (geometric mean) across common vector rendering workloads. The advantage is particularly pronounced in rectangle rendering, gradient fills, strokes, and image rendering, with **speedups of up to 1.58×**.
 
 <p align="center">
   <img width="1900" height="auto" alt="image" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_gpu_performance.png">
