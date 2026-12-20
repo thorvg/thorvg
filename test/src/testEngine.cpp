@@ -131,6 +131,64 @@ TEST_CASE("Stroke Update", "[tvgSwEngine]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
+TEST_CASE("Wide Row Coverage", "[tvgSwEngine]")
+{
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        const uint32_t w = 6000, h = 40;
+        vector<uint32_t> buffer(w * h);
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        REQUIRE(canvas);
+        REQUIRE(canvas->target(buffer.data(), w, w, h, ColorSpace::ARGB8888) == Result::Success);
+
+        // the top edge rises and falls by a pixel every 100 pixels up to x = zigzag, which makes
+        // a cell for every pixel of row y, more cells than the box size asks for
+        auto shape = [&](uint32_t zigzag, float y, float bottom) {
+            auto shape = Shape::gen();
+            shape->moveTo(0, y);
+            for (uint32_t x = 100; x <= zigzag; x += 100)
+                shape->lineTo(x, y + (x / 100) % 2);
+            shape->lineTo(w, y);
+            shape->lineTo(w, bottom);
+            shape->lineTo(0, bottom);
+            shape->close();
+            shape->fill(255, 255, 255);
+            return shape;
+        };
+
+        auto wrong = [&](uint32_t y0, uint32_t y1) {
+            uint32_t wrong = 0;
+            for (auto y = y0; y < y1; ++y) {
+                for (uint32_t x = 0; x < w; ++x) {
+                    if (buffer[y * w + x] != 0xffffffff) ++wrong;
+                }
+            }
+            return wrong;
+        };
+
+        // Case1. A shape drawn before must not leave too small a cell pool for the next one
+        auto triangle = Shape::gen();
+        REQUIRE(triangle->moveTo(0, 0) == Result::Success);
+        REQUIRE(triangle->lineTo(5500, 0) == Result::Success);
+        REQUIRE(triangle->lineTo(0, 5) == Result::Success);
+        REQUIRE(triangle->close() == Result::Success);
+        REQUIRE(triangle->fill(255, 255, 255) == Result::Success);
+        REQUIRE(canvas->add(triangle) == Result::Success);
+        REQUIRE(canvas->add(shape(5400, 10, h)) == Result::Success);
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(wrong(11, h) == 0);
+
+        // Case2. A row of cells over the whole width
+        REQUIRE(canvas->remove() == Result::Success);
+        REQUIRE(canvas->add(shape(w, 10, h)) == Result::Success);
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(wrong(11, h) == 0);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
 #endif
 
 #if defined(THORVG_GL_TEST_SUPPORT)
