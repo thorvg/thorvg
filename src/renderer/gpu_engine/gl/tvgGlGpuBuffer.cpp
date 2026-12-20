@@ -57,7 +57,6 @@ GlGpuBuffer::~GlGpuBuffer()
 
 GlStageBuffer::GlStageBuffer()
 {
-    memset(mImageOpacityOffsets, 0xff, sizeof(mImageOpacityOffsets));
     GL_CHECK(glGenVertexArrays(1, &mVao));
 }
 
@@ -89,20 +88,8 @@ uint32_t GlStageBuffer::push(void* data, uint32_t size, bool alignGpuOffset)
     return push(mStageBuffer, data, size);
 }
 
-uint32_t GlStageBuffer::getImageOpacityOffset(uint8_t opacity)
-{
-    auto& offset = mImageOpacityOffsets[opacity];
-    if (offset == UINT32_MAX) {
-        GlImageOpacityBlock block = {opacity, 0, 0, 0};
-        offset = push(block, sizeof(block), true);
-    }
-    return offset;
-}
-
 bool GlStageBuffer::flushToGPU(GlStateCache& state)
 {
-    memset(mImageOpacityOffsets, 0xff, sizeof(mImageOpacityOffsets));
-
     if ((mStageBuffer.empty() && mAuxBuffer.empty()) || mIndexBuffer.empty()) {
         mStageBuffer.clear();
         mAuxBuffer.clear();

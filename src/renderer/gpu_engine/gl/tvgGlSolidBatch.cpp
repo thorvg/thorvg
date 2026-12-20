@@ -50,7 +50,7 @@ void GlSolidBatch::draw(GlRenderer& renderer, GlImage& image, int32_t depth, con
         RenderUpdateFlag::Image,
         {},
         image.texId,
-        image.opacity,
+        static_cast<uint8_t>(image.opacity),
     };
     draw(renderer, data, depth, viewRegion, viewBounds);
 }
@@ -80,7 +80,7 @@ bool GlSolidBatch::appendable(const GlRenderPass* pass, const DrawData& data, co
     if (!task || pass->lastTask() != task) return false;
     if (task->program != data.program) return false;
     if (!(this->viewBounds == viewBounds)) return false;
-    if (data.flag == RenderUpdateFlag::Image && (texId != data.texId || opacity != data.opacity)) return false;
+    if (data.flag == RenderUpdateFlag::Image && texId != data.texId) return false;
     return true;
 }
 
@@ -90,19 +90,10 @@ void GlSolidBatch::emit(GlRenderer& renderer, GlRenderPass* pass, const DrawData
     drawTask->setViewMatrix(pass->getViewMatrix());
     drawTask->setDrawDepth(depth);
 
-    if (data.flag == RenderUpdateFlag::Image) {
-        drawTask->addBindResource(GlBindingResource{
-            1,
-            GlShaderUniformBlock::ColorInfo,
-            renderer.mGpuBuffer.getBufferId(),
-            renderer.mGpuBuffer.getImageOpacityOffset(static_cast<uint8_t>(data.opacity)),
-            sizeof(GlImageOpacityBlock),
-        });
-    }
-
     data.geometry->draw(drawTask, &renderer.mGpuBuffer, data.flag);
 
     if (data.flag == RenderUpdateFlag::Image) {
+        drawTask->imageOpacity = data.opacity;
         drawTask->addBindResource(GlBindingResource{0, data.texId, GlShaderUniform::Texture});
     } else {
         drawTask->setVertexColor(data.color.r / 255.f, data.color.g / 255.f, data.color.b / 255.f, data.color.a / 255.f);
@@ -118,7 +109,6 @@ void GlSolidBatch::emit(GlRenderer& renderer, GlRenderPass* pass, const DrawData
     color = data.color;
     this->vertexCount = vertexCount;
     texId = data.texId;
-    opacity = data.opacity;
 }
 
 void GlSolidBatch::appendGeometry(GlRenderer& renderer, const DrawData& data)
@@ -153,6 +143,17 @@ void GlSolidBatch::append(GlRenderer& renderer, const DrawData& data, int32_t de
         tvg::RGBA* colors = nullptr;
         renderer.mGpuBuffer.reserveAux(vertexCount * sizeof(tvg::RGBA), reinterpret_cast<void**>(&colors));
         buildColors(colors, vertexCount, data.color);
+    } else if (task->imageOpacity != data.opacity) {
+        // Backfill earlier quads only when the first opacity change occurs.
+        auto count = task->imageOpacity >= 0 ? this->vertexCount : 0;
+        uint8_t* values = nullptr;
+        auto offset = renderer.mGpuBuffer.reserveAux(count + vertexCount, reinterpret_cast<void**>(&values));
+        if (count) {
+            memset(values, task->imageOpacity, count);
+            task->addVertexLayout(GlVertexLayout{2, 1, sizeof(uint8_t), offset, GL_UNSIGNED_BYTE, GL_FALSE, renderer.mGpuBuffer.getAuxBufferId()});
+            task->imageOpacity = -1;
+        }
+        memset(values + count, data.opacity, vertexCount);
     }
 
     commit(depth, viewRegion, vertexCount, indexCount);

@@ -200,8 +200,6 @@ struct GlConicGradientBlock
     alignas(16) float invTransform[GL_MAT3_STD140_SIZE];
 };
 
-using GlImageOpacityBlock = int32_t[4];
-
 struct GlCompositor : RenderCompositor
 {
     RenderRegion bbox;

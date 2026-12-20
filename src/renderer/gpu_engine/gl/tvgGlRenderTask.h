@@ -102,6 +102,7 @@ struct GlRenderTask
     GLenum arrayMode = GL_TRIANGLES;
     Matrix viewMatrix = {};
     float vertexColor[4] = {0.f, 0.f, 0.f, 0.f};
+    int16_t imageOpacity = -1;  // Negative when no constant opacity is needed.
     bool useViewMatrix = false;
     bool useVertexColor = false;
     bool useDrawArrays = false;

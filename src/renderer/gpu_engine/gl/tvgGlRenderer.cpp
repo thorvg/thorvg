@@ -708,15 +708,7 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
             task->setDrawDepth(currentPass()->nextDrawDepth());
             task->setViewMatrix(tvg::identity());
 
-            uint32_t info[4] = {cmp->opacity, 0, 0, 0};
-
-            task->addBindResource(GlBindingResource{
-                1,
-                GlShaderUniformBlock::ColorInfo,
-                mGpuBuffer.getBufferId(),
-                mGpuBuffer.push(info, 4 * sizeof(uint32_t), true),
-                4 * sizeof(uint32_t),
-            });
+            task->imageOpacity = cmp->opacity;
 
             // texture id
             task->addBindResource(GlBindingResource{0, renderPass->getTextureId(), GlShaderUniform::Texture});
@@ -1006,15 +998,7 @@ bool GlRenderer::renderImage(void* data)
     if (complexBlend) vp = currentPass()->getViewport();
     task->setViewMatrix(currentPass()->getViewMatrix());
 
-    uint32_t info[4] = {image->opacity, 0, 0, 0};
-
-    task->addBindResource(GlBindingResource{
-        1,
-        GlShaderUniformBlock::ColorInfo,
-        mGpuBuffer.getBufferId(),
-        mGpuBuffer.push(info, 4 * sizeof(uint32_t), true),
-        4 * sizeof(uint32_t),
-    });
+    task->imageOpacity = image->opacity;
 
     // texture id
     task->addBindResource(GlBindingResource{0, image->texId, GlShaderUniform::Texture});

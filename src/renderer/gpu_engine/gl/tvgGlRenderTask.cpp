@@ -67,6 +67,7 @@ void GlRenderTask::run(GlStateCache& state)
         state.setVertexAttribPointer(layout.index, layout.size, layout.type, layout.normalized, layout.stride, layout.offset, layout.arrayBufferId);
     }
     if (useVertexColor && !hasVertexColorLayout) state.setVertexAttrib4f(1, vertexColor[0], vertexColor[1], vertexColor[2], vertexColor[3]);
+    if (imageOpacity >= 0) state.setVertexAttrib4f(2, imageOpacity, 0.f, 0.f, 1.f);
     state.endVertexLayout();
 
     // binding uniforms

@@ -42,7 +42,7 @@ struct GlSolidBatch
         RenderUpdateFlag flag;
         RenderColor color;
         GLuint texId;
-        uint32_t opacity;
+        uint8_t opacity;
     };
 
     void draw(GlRenderer& renderer, const DrawData& data, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds);
@@ -60,7 +60,6 @@ struct GlSolidBatch
     RenderColor color = {};
     uint32_t vertexCount = 0;
     GLuint texId = 0;
-    uint32_t opacity = 0;
 };
 
 #endif /* _TVG_GL_SOLID_BATCH_H_ */
