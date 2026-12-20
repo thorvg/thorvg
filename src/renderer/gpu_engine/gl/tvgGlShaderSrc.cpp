@@ -328,27 +328,28 @@ const char* IMAGE_VERT_SHADER = TVG_COMPOSE_SHADER(
     uniform mat3 uViewMatrix;                                                               \n
     layout (location = 0) in vec2 aLocation;                                                \n
     layout (location = 1) in vec2 aUV;                                                      \n
+    layout (location = 2) in float aOpacity;                                                \n
     out vec2 vUV;                                                                           \n
+    flat out float vOpacity;                                                                \n
                                                                                             \n
     void main()                                                                             \n
     {                                                                                       \n
         vUV = aUV;                                                                          \n
+        vOpacity = aOpacity;                                                                \n
         vec3 pos = uViewMatrix * vec3(aLocation, 1.0);                                     \n
         gl_Position = vec4(pos.xy, uDepth, 1.0);                                            \n
     }                                                                                       \n
 );
 
 const char* IMAGE_FRAG_SHADER = TVG_COMPOSE_SHADER(
-    layout(std140) uniform ColorInfo {                                                      \n
-        ivec4 params;                                                                       \n
-    } uColorInfo;                                                                           \n
     uniform sampler2D uTexture;                                                             \n
     in vec2 vUV;                                                                            \n
+    flat in float vOpacity;                                                                 \n
     out vec4 FragColor;                                                                     \n
                                                                                             \n
     void main()                                                                             \n
     {                                                                                       \n
-        FragColor = texture(uTexture, vUV) * float(uColorInfo.params.x) / 255.0;             \n
+        FragColor = texture(uTexture, vUV) * vOpacity / 255.0;                              \n
    }                                                                                        \n
 );
 
