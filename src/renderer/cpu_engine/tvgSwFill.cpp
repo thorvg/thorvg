@@ -325,7 +325,8 @@ static void _fillRadial(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t 
     }
 }
 
-static void _fillRadial(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, uint8_t a)
+template<typename Op>
+static void _fillRadial(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, Op op, uint8_t a)
 {
     if (fill->radial.a < RADIAL_A_THRESHOLD) {
         auto radial = &fill->radial;
@@ -402,55 +403,6 @@ static void _fillRadial(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x
             det += deltaDet;
             deltaDet += deltaDeltaDet;
             b += deltaB;
-        }
-    }
-}
-
-static void _fillRadial(const SwSurface* surface, const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, SwBlender op2, uint8_t a)
-{
-    if (fill->radial.a < RADIAL_A_THRESHOLD) {
-        auto radial = &fill->radial;
-        auto rx = (x + 0.5f) * radial->a11 + (y + 0.5f) * radial->a12 + radial->a13 - radial->fx;
-        auto ry = (x + 0.5f) * radial->a21 + (y + 0.5f) * radial->a22 + radial->a23 - radial->fy;
-
-        if (a == 255) {
-            for (uint32_t i = 0; i < len; ++i, ++dst) {
-                auto x0 = 0.5f * (rx * rx + ry * ry - radial->fr * radial->fr) / (radial->dr * radial->fr + rx * radial->dx + ry * radial->dy);
-                auto tmp = op(_pixel(fill, x0), *dst, 255);
-                *dst = op2(surface, tmp, *dst);
-                rx += radial->a11;
-                ry += radial->a21;
-            }
-        } else {
-            for (uint32_t i = 0; i < len; ++i, ++dst) {
-                auto x0 = 0.5f * (rx * rx + ry * ry - radial->fr * radial->fr) / (radial->dr * radial->fr + rx * radial->dx + ry * radial->dy);
-                auto tmp = op(_pixel(fill, x0), *dst, 255);
-                auto tmp2 = op2(surface, tmp, *dst);
-                *dst = INTERPOLATE(tmp2, *dst, a);
-                rx += radial->a11;
-                ry += radial->a21;
-            }
-        }
-    } else {
-        float b, deltaB, det, deltaDet, deltaDeltaDet;
-        _calculateCoefficients(fill, x, y, b, deltaB, det, deltaDet, deltaDeltaDet);
-        if (a == 255) {
-            for (uint32_t i = 0 ; i < len ; ++i, ++dst) {
-                auto tmp = op(_pixel(fill, sqrtf(det) - b), *dst, 255);
-                *dst = op2(surface, tmp, *dst);
-                det += deltaDet;
-                deltaDet += deltaDeltaDet;
-                b += deltaB;
-            }
-        } else {
-            for (uint32_t i = 0 ; i < len ; ++i, ++dst) {
-                auto tmp = op(_pixel(fill, sqrtf(det) - b), *dst, 255);
-                auto tmp2 = op2(surface, tmp, *dst);
-                *dst = INTERPOLATE(tmp2, *dst, a);
-                det += deltaDet;
-                deltaDet += deltaDeltaDet;
-                b += deltaB;
-            }
         }
     }
 }
@@ -578,7 +530,8 @@ static void _fillConic(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x
     }
 }
 
-static void _fillConic(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, uint8_t a)
+template<typename Op>
+static void _fillConic(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, Op op, uint8_t a)
 {
     auto conic = &fill->conic;
     auto rx = (x + 0.5f) * conic->a11 + (y + 0.5f) * conic->a12 + conic->a13 - conic->cx;
@@ -620,31 +573,6 @@ static void _fillConic(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x,
         *dst = tmp + MULTIPLY(*dst, ~tmp);
         rx += conic->a11;
         ry += conic->a21;
-    }
-}
-
-static void _fillConic(const SwSurface* surface, const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, SwBlender op2, uint8_t a)
-{
-    auto conic = &fill->conic;
-    auto rx = (x + 0.5f) * conic->a11 + (y + 0.5f) * conic->a12 + conic->a13 - conic->cx;
-    auto ry = (x + 0.5f) * conic->a21 + (y + 0.5f) * conic->a22 + conic->a23 - conic->cy;
-    auto range = _conicAARange(fill, rx, ry, len);
-
-    if (a == 255) {
-        for (uint32_t i = 0; i < len; ++i, ++dst) {
-            auto tmp = op(_conicPixel(fill, rx, ry, i, range), *dst, 255);
-            *dst = op2(surface, tmp, *dst);
-            rx += conic->a11;
-            ry += conic->a21;
-        }
-    } else {
-        for (uint32_t i = 0; i < len; ++i, ++dst) {
-            auto tmp = op(_conicPixel(fill, rx, ry, i, range), *dst, 255);
-            auto tmp2 = op2(surface, tmp, *dst);
-            *dst = INTERPOLATE(tmp2, *dst, a);
-            rx += conic->a11;
-            ry += conic->a21;
-        }
     }
 }
 
@@ -860,7 +788,8 @@ static void _fillLinear(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x
     }
 }
 
-static void _fillLinear(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, uint8_t a)
+template<typename Op>
+static void _fillLinear(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, Op op, uint8_t a)
 {
     //Rotation
     float rx = x + 0.5f;
@@ -895,80 +824,6 @@ static void _fillLinear(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t 
             *dst = op(_pixel(fill, t / SW_COLOR_TABLE), *dst, a);
             ++dst;
             t += inc;
-        }
-    }
-}
-
-static void _fillLinear(const SwSurface* surface, const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, SwBlender op2, uint8_t a)
-{
-    //Rotation
-    float rx = x + 0.5f;
-    float ry = y + 0.5f;
-    float t = (fill->linear.dx * rx + fill->linear.dy * ry + fill->linear.offset) * (SW_COLOR_TABLE - 1);
-    float inc = (fill->linear.dx) * (SW_COLOR_TABLE - 1);
-
-    if (tvg::zero(inc)) {
-        auto color = _fixedPixel(fill, static_cast<int32_t>(t * FIXPT_SIZE));
-        if (a == 255) {
-            for (uint32_t i = 0; i < len; ++i, ++dst) {
-                auto tmp = op(color, *dst, a);
-                *dst = op2(surface, tmp, *dst);
-            }
-        } else {
-            for (uint32_t i = 0; i < len; ++i, ++dst) {
-                auto tmp = op(color, *dst, a);
-                auto tmp2 = op2(surface, tmp, *dst);
-                *dst = INTERPOLATE(tmp2, *dst, a);
-            }
-        }
-        return;
-    }
-
-    auto vMax = static_cast<float>(INT32_MAX >> (FIXPT_BITS + 1));
-    auto vMin = -vMax;
-    auto v = t + (inc * len);
-
-    if (a == 255) {
-        //we can use fixed point math
-        if (v < vMax && v > vMin) {
-            auto t2 = static_cast<int32_t>(t * FIXPT_SIZE);
-            auto inc2 = static_cast<int32_t>(inc * FIXPT_SIZE);
-            for (uint32_t j = 0; j < len; ++j, ++dst) {
-                auto tmp = op(_fixedPixel(fill, t2), *dst, 255);
-                *dst = op2(surface, tmp, *dst);
-                t2 += inc2;
-            }
-        //we have to fallback to float math
-        } else {
-            uint32_t counter = 0;
-            while (counter++ < len) {
-                auto tmp = op(_pixel(fill, t / SW_COLOR_TABLE), *dst, 255);
-                *dst = op2(surface, tmp, *dst);
-                ++dst;
-                t += inc;
-            }
-        }
-    } else {
-        //we can use fixed point math
-        if (v < vMax && v > vMin) {
-            auto t2 = static_cast<int32_t>(t * FIXPT_SIZE);
-            auto inc2 = static_cast<int32_t>(inc * FIXPT_SIZE);
-            for (uint32_t j = 0; j < len; ++j, ++dst) {
-                auto tmp = op(_fixedPixel(fill, t2), *dst, 255);
-                auto tmp2 = op2(surface, tmp, *dst);
-                *dst = INTERPOLATE(tmp2, *dst, a);
-                t2 += inc2;
-            }
-        //we have to fallback to float math
-        } else {
-            uint32_t counter = 0;
-            while (counter++ < len) {
-                auto tmp = op(_pixel(fill, t / SW_COLOR_TABLE), *dst, 255);
-                auto tmp2 = op2(surface, tmp, *dst);
-                *dst = INTERPOLATE(tmp2, *dst, a);
-                ++dst;
-                t += inc;
-            }
         }
     }
 }
@@ -1061,10 +916,22 @@ void fillRaster(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint3
     if (fill->type == Type::ConicGradient) _fillConic(fill, dst, y, x, len, cmp, alpha, csize, opacity);
 }
 
-// blending + BlendingMethod(op2) ver.
-void fillRaster(const SwSurface* surface, const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, SwBlender op2, uint8_t a)
+// Blend straight colors before applying source alpha and span coverage.
+void fillRaster(const SwSurface* surface, const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t a)
 {
-    if (fill->type == Type::LinearGradient) _fillLinear(surface, fill, dst, y, x, len, op, op2, a);
-    if (fill->type == Type::RadialGradient) _fillRadial(surface, fill, dst, y, x, len, op, op2, a);
-    if (fill->type == Type::ConicGradient) _fillConic(surface, fill, dst, y, x, len, op, op2, a);
+    auto blend = [surface](uint32_t src, uint32_t dst, uint8_t coverage) {
+        if (A(src) == 255) {
+            auto color = surface->blender(surface, src, dst);
+            return coverage == 255 ? color : INTERPOLATE(color, dst, coverage);
+        }
+        if (!A(dst)) return ALPHA_BLEND(src, coverage);
+        auto alpha = MULTIPLY(A(src), coverage);
+        if (!alpha) return dst;
+        auto color = surface->blender(surface, UNPREMULTIPLY(src) | 0xff000000, dst);
+        return opBlendNormal(color, dst, alpha);
+    };
+
+    if (fill->type == Type::LinearGradient) _fillLinear(fill, dst, y, x, len, blend, a);
+    if (fill->type == Type::RadialGradient) _fillRadial(fill, dst, y, x, len, blend, a);
+    if (fill->type == Type::ConicGradient) _fillConic(fill, dst, y, x, len, blend, a);
 }
