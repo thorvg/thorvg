@@ -618,10 +618,7 @@ The following outlines the dependencies for these optional features:
 ## Contributors
 ThorVG stands as a purely open-source initiative. We are grateful to the individuals, organizations, and companies that have contributed to the development of the ThorVG project. The dedicated efforts of the individuals and entities listed below have enabled ThorVG to reach its current state.
 
-* [Individuals](https://github.com/thorvg/thorvg/blob/main/CONTRIBUTORS.md)
-* [Canva Pty Ltd](https://www.canva.com/)
-* [Godot](https://godotengine.org/)
-* [LVGL](https://lvgl.io/)
+* [Contributor List](https://github.com/thorvg/thorvg/blob/main/CONTRIBUTORS.md)
 
 <br />
 
@@ -642,7 +639,7 @@ We also recognize previous partners whose contributions have played an important
   </a>
 </p>
 
-Interested in partnering with ThorVG? We welcome opportunities for commercial integration, technical collaboration, and custom development. For technical assistance or business inquiries, feel free to reach out at **thorvg@thorvg.org**.
+We welcome opportunities for commercial integration, technical support, performance optimization, and custom development. For partnership opportunities, commercial support, or business inquiries, please contact us at **thorvg@thorvg.org**.
 
 <br />
 
