@@ -29,6 +29,7 @@
 #include "tvgSvgCommon.h"
 #include "tvgSvgBuilder.h"
 #include "tvgSvgPath.h"
+#include "tvgSvgParser.h"
 #include "tvgSvgUtil.h"
 
 /************************************************************************/
@@ -708,81 +709,6 @@ static bool _appendClipShape(SvgParserContext& ctx, SvgNode* node, Shape* shape,
 }
 
 
-enum class imageMimeTypeEncoding
-{
-    base64 = 0x1,
-    utf8 = 0x2
-};
-
-
-constexpr imageMimeTypeEncoding operator|(imageMimeTypeEncoding a, imageMimeTypeEncoding b) {
-    return static_cast<imageMimeTypeEncoding>(static_cast<int>(a) | static_cast<int>(b));
-}
-
-
-constexpr bool operator&(imageMimeTypeEncoding a, imageMimeTypeEncoding b) {
-    return (static_cast<int>(a) & static_cast<int>(b));
-}
-
-
-static constexpr struct
-{
-    const char* name;
-    int sz;
-    imageMimeTypeEncoding encoding;
-} imageMimeTypes[] = {
-    {"jpeg", sizeof("jpeg"), imageMimeTypeEncoding::base64},
-    {"png", sizeof("png"), imageMimeTypeEncoding::base64},
-    {"webp", sizeof("webp"), imageMimeTypeEncoding::base64},
-    {"svg+xml", sizeof("svg+xml"), imageMimeTypeEncoding::base64 | imageMimeTypeEncoding::utf8},
-};
-
-
-static bool _isValidImageMimeTypeAndEncoding(const char** href, const char** mimetype, imageMimeTypeEncoding* encoding) {
-    if (strncasecmp(*href, "image/", sizeof("image/") - 1)) return false;  // not allowed mime type
-    *href += sizeof("image/") - 1;
-
-    //RFC2397 data:[<mediatype>][;base64],<data>
-    //mediatype  := [ type "/" subtype ] *( ";" parameter )
-    //parameter  := attribute "=" value
-    for (unsigned int i = 0; i < sizeof(imageMimeTypes) / sizeof(imageMimeTypes[0]); i++) {
-        if (strncasecmp(*href, imageMimeTypes[i].name, imageMimeTypes[i].sz - 1)) continue;
-        *href += imageMimeTypes[i].sz  - 1;
-        *mimetype = imageMimeTypes[i].name;
-
-        while (**href && **href != ',') {
-            while (**href && **href != ';') ++(*href);
-            if (!**href) return false;
-            ++(*href);
-
-            if (imageMimeTypes[i].encoding & imageMimeTypeEncoding::base64) {
-                if (!strncasecmp(*href, "base64,", sizeof("base64,") - 1)) {
-                    *href += sizeof("base64,") - 1;
-                    *encoding = imageMimeTypeEncoding::base64;
-                    return true; //valid base64
-                }
-            }
-            if (imageMimeTypes[i].encoding & imageMimeTypeEncoding::utf8) {
-                if (!strncasecmp(*href, "utf8,", sizeof("utf8,") - 1)) {
-                    *href += sizeof("utf8,") - 1;
-                    *encoding = imageMimeTypeEncoding::utf8;
-                    return true; //valid utf8
-                }
-            }
-        }
-        //no encoding defined
-        if (**href == ',' && (imageMimeTypes[i].encoding & imageMimeTypeEncoding::utf8)) {
-            ++(*href);
-            *encoding = imageMimeTypeEncoding::utf8;
-            return true; //allow no encoding defined if utf8 expected
-        }
-        return false;
-    }
-    return false;
-}
-
-#include "tvgTaskScheduler.h"
-
 static Paint* _imageBuildHelper(SvgParserContext& ctx, SvgNode* node, const Box& vBox, const string& svgPath)
 {
     if (!node->node.image.href || !strlen(node->node.image.href)) return nullptr;
@@ -792,15 +718,10 @@ static Paint* _imageBuildHelper(SvgParserContext& ctx, SvgNode* node, const Box&
     const char* href = node->node.image.href;
     if (!strncmp(href, "data:", sizeof("data:") - 1)) {
         href += sizeof("data:") - 1;
-        const char* mimetype;
-        imageMimeTypeEncoding encoding;
-        if (!_isValidImageMimeTypeAndEncoding(&href, &mimetype, &encoding)) {  // not allowed mime type or encoding
-            Paint::rel(picture);
-            return nullptr;
-        }
-        char *decoded = nullptr;
-        auto size = (encoding == imageMimeTypeEncoding::base64) ? b64Decode(href, strlen(href), &decoded) : svgUtilURLDecode(href, &decoded);
-        if (picture->load(decoded, size, mimetype) != Result::Success) {
+        char* decoded = nullptr;
+        size_t size;
+        auto mimetype = svgParseImageDataUri(href, &decoded, size);
+        if (!mimetype || picture->load(decoded, size, mimetype) != Result::Success) {
             Paint::rel(picture);
             tvg::free(decoded);
             return nullptr;
@@ -1086,31 +1007,8 @@ static bool _applyFontFamily(Text* text, const char* family)
     bool matched = false;
     auto p = family;
     do {
-        p = svgUtilSkipWhiteSpace(p, nullptr);
-        if (!*p || *p == ',') return false;
-
-        auto dst = name.data;
-        auto quoted = *p == '\'' || *p == '"';
-        auto delim = quoted ? *p++ : ',';
-        while (*p && *p != delim) {
-            auto c = *p++;
-            if (c == '\\') {
-                if (!*p) return false;
-                if (!isxdigit(static_cast<unsigned char>(*p))) c = *p++;
-            } else if (!quoted && isspace(static_cast<unsigned char>(c))) {
-                p = svgUtilSkipWhiteSpace(p, nullptr);
-                if (!*p || *p == ',') break;
-                c = ' ';
-            } else if (!quoted && (c == '\'' || c == '"')) return false;
-            *dst++ = c;
-        }
-        *dst = '\0';
-        if (quoted) {
-            if (!*p) return false;
-            p = svgUtilSkipWhiteSpace(p + 1, nullptr);
-            if (*p && *p != ',') return false;
-        }
-
+        p = svgParseFontFamily(p, name.data);
+        if (!p) return false;
         if (!matched && *name.data) matched = text->font(name.data) == Result::Success;
     } while (*p++ == ',');
     return matched;
@@ -1490,32 +1388,11 @@ static void _loadFonts(Array<FontFace>& fonts)
 {
     if (fonts.empty()) return;
 
-    constexpr size_t MAX_SCAN = 40;
-    constexpr size_t KEY_LEN = 10;  // "ttf;base64" / "otf;base64"
-
     for (auto& p : fonts) {
         if (!p.name) continue;
 
-        size_t shift = 0;
-        const char* type = nullptr;
-        auto limit = (p.srcLen < MAX_SCAN) ? p.srcLen : MAX_SCAN;
-
-        for (size_t i = 0; i + KEY_LEN <= limit; ++i) {
-            if (!memcmp(p.src + i, "ttf;base64", KEY_LEN)) {
-                shift = i + KEY_LEN + 1;  // skip ","
-                type = "ttf";
-                break;
-            }
-            if (!memcmp(p.src + i, "otf;base64", KEY_LEN)) {
-                shift = i + KEY_LEN + 1;
-                type = "otf";
-                break;
-            }
-        }
-        if (type) {
-            auto size = b64Decode(p.src + shift, p.srcLen - shift, &p.decoded);
-            Text::load(p.name, p.decoded, size, type);
-        }
+        size_t size;
+        if (auto type = svgParseFontDataUri(p, size)) Text::load(p.name, p.decoded, size, type);
     }
 }
 

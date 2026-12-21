@@ -23,44 +23,18 @@
 #include <cstring>
 #include <ctype.h>
 #include "tvgMath.h"
-#include "tvgSvgCommon.h"
+#include "tvgSvgParser.h"
 #include "tvgSvgPath.h"
-#include "tvgStr.h"
-#include "tvgSvgUtil.h"
 
 /************************************************************************/
 /* Internal Class Implementation                                        */
 /************************************************************************/
 
-static char* _skipComma(const char* content)
+static bool _parseFlag(const char** content, float* flag)
 {
-    content = svgUtilSkipWhiteSpace(content, nullptr);
-    if (*content == ',') return (char*)content + 1;
-    return (char*)content;
-}
-
-
-static bool _parseNumber(char** content, float* number)
-{
-    char* end = NULL;
-    *number = toFloat(*content, &end);
-    //If the start of string is not number
-    if ((*content) == end) return false;
-    //Skip comma if any
-    *content = _skipComma(end);
-    return true;
-}
-
-
-static bool _parseFlag(char** content, int* number)
-{
-    char* end = NULL;
-    if (*(*content) != '0' && *(*content) != '1') return false;
-    *number = *(*content) - '0';
-    *content += 1;
-    end = *content;
-    *content = _skipComma(end);
-
+    if (**content != '0' && **content != '1') return false;
+    *flag = **content - '0';
+    *content = svgSkipWhiteSpaceAndComma(*content + 1);
     return true;
 }
 
@@ -347,50 +321,22 @@ static bool _processCommand(RenderPath& out, char cmd, float* arr, int count, Po
 }
 
 
-static char* _nextCommand(char* path, char* cmd, float* arr, int* count, bool* closed)
+static const char* _nextCommand(const char* path, char* cmd, float* arr, int* count, bool* closed)
 {
-    int large, sweep;
-
-    path = _skipComma(path);
+    path = svgSkipWhiteSpaceAndComma(path);
     if (isalpha(*path)) {
-        *cmd = *path;
-        path++;
+        *cmd = *path++;
         *count = _numberCount(*cmd);
-    } else {
-        if (*cmd == 'm') *cmd = 'l';
-        else if (*cmd == 'M') *cmd = 'L';
-        else {
-          if (*closed) return nullptr;
-        }
-    }
-    if (*count == 7) {
-        //Special case for arc command
-        if (_parseNumber(&path, &arr[0])) {
-            if (_parseNumber(&path, &arr[1])) {
-                if (_parseNumber(&path, &arr[2])) {
-                    if (_parseFlag(&path, &large)) {
-                        if (_parseFlag(&path, &sweep)) {
-                            if (_parseNumber(&path, &arr[5])) {
-                                if (_parseNumber(&path, &arr[6])) {
-                                    arr[3] = (float)large;
-                                    arr[4] = (float)sweep;
-                                    return path;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        *count = 0;
-        return nullptr;
-    }
-    for (int i = 0; i < *count; i++) {
-        if (!_parseNumber(&path, &arr[i])) {
-            *count = 0;
-            return nullptr;
-        }
-        path = _skipComma(path);
+    } else if (*cmd == 'm') *cmd = 'l';
+    else if (*cmd == 'M') *cmd = 'L';
+    else if (*closed) return nullptr;
+
+    auto arc = *count == 7;
+    for (int i = 0; i < *count; ++i) {
+        if (arc && (i == 3 || i == 4)) {
+            if (!_parseFlag(&path, &arr[i])) return nullptr;
+        } else if (!svgParseNumber(&path, nullptr, &arr[i])) return nullptr;
+        if (!arc) path = svgSkipWhiteSpaceAndComma(path);
     }
     return path;
 }
@@ -409,7 +355,7 @@ bool svgPathToShape(const char* svgPath, RenderPath& out)
     Point curCtl = {0, 0};
     Point start = {0, 0};
     char cmd = 0;
-    auto path = (char*)svgPath;
+    auto path = svgPath;
     auto lastCmds = out.cmds.count;
     auto isQuadratic = false;
     auto closed = false;
