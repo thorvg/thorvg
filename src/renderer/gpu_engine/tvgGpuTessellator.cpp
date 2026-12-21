@@ -125,22 +125,48 @@ static bool _hasWideClosedCurve(const RenderPath& path, float width)
     auto pts = path.pts.data;
     auto start = pts;
     auto first = pts;
+    auto firstCmd = path.cmds.begin();
     auto hasCubic = false;
 
     auto fitsStrokeWidth = [&]() {
+        // Endpoints give a lower bound on the curve's span, the control hull an upper bound.
         BBox box{*start, *start};
+        auto controls = box;
+        auto cmd = firstCmd;
         for (auto pt = first; pt < pts; ++pt) {
+            if (*cmd++ == PathCommand::CubicTo) {
+                controls.min = tvg::min(controls.min, tvg::min(pt[0], pt[1]));
+                controls.max = tvg::max(controls.max, tvg::max(pt[0], pt[1]));
+                pt += 2;
+            }
             box = {tvg::min(box.min, *pt), tvg::max(box.max, *pt)};
             if (box.w() > width || box.h() > width) return false;
+        }
+        BBox hull{tvg::min(box.min, controls.min), tvg::max(box.max, controls.max)};
+        if (hull.w() <= width && hull.h() <= width) return hull.w() > 0.0f && hull.h() > 0.0f;
+
+        // Only curves with controls outside the current bounds can expand them.
+        auto prev = start;
+        cmd = firstCmd;
+        for (auto pt = first; pt < pts; ++pt) {
+            if (*cmd++ == PathCommand::CubicTo) {
+                if (!box.inside(pt[0]) || !box.inside(pt[1])) {
+                    Bezier::bounds(box, *prev, pt[0], pt[1], pt[2]);
+                    if (box.w() > width || box.h() > width) return false;
+                }
+                pt += 2;
+            }
+            prev = pt;
         }
         return box.w() > 0.0f && box.h() > 0.0f;
     };
 
-    for (auto cmd : path.cmds) {
-        switch (cmd) {
+    for (auto cmd = path.cmds.begin(); cmd < path.cmds.end(); ++cmd) {
+        switch (*cmd) {
             case PathCommand::MoveTo:
                 start = pts++;
                 first = pts;
+                firstCmd = cmd + 1;
                 hasCubic = false;
                 break;
             case PathCommand::LineTo:
@@ -153,6 +179,7 @@ static bool _hasWideClosedCurve(const RenderPath& path, float width)
             case PathCommand::Close:
                 if (hasCubic && fitsStrokeWidth()) return true;
                 first = pts;
+                firstCmd = cmd + 1;
                 hasCubic = false;
                 break;
         }
