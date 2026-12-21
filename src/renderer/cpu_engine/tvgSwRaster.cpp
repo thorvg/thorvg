@@ -36,6 +36,7 @@ static inline uint8_t _ialpha(uint8_t* a)
     return ~(*a);
 }
 
+// https://www.w3.org/TR/filter-effects-1/#feColorMatrixElement
 static inline uint8_t _abgrLuma(uint8_t* c)
 {
     auto v = *(uint32_t*)c;
@@ -56,6 +57,19 @@ static inline uint8_t _abgrInvLuma(uint8_t* c)
 static inline uint8_t _argbInvLuma(uint8_t* c)
 {
     return ~_argbLuma(c);
+}
+
+// https://www.w3.org/TR/compositing-1/#blendingnonseparable
+static inline uint8_t _abgrLuminosity(uint8_t* c)
+{
+    auto v = *(uint32_t*)c;
+    return (((v & 0xff) * 30) + (((v >> 8) & 0xff) * 59) + (((v >> 16) & 0xff) * 11) + 50) / 100;  // 0.3*R + 0.59*G + 0.11*B
+}
+
+static inline uint8_t _argbLuminosity(uint8_t* c)
+{
+    auto v = *(uint32_t*)c;
+    return (((v & 0xff) * 11) + (((v >> 8) & 0xff) * 59) + (((v >> 16) & 0xff) * 30) + 50) / 100;  // 0.11*B + 0.59*G + 0.3*R
 }
 
 static inline uint32_t _abgrJoin(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
@@ -1195,10 +1209,12 @@ Result rasterCompositor(SwSurface* surface)
         surface->join = _abgrJoin;
         surface->alphas[2] = _abgrLuma;
         surface->alphas[3] = _abgrInvLuma;
+        surface->alphas[4] = _abgrLuminosity;
     } else if (surface->cs == ColorSpace::ARGB8888 || surface->cs == ColorSpace::ARGB8888S) {
         surface->join = _argbJoin;
         surface->alphas[2] = _argbLuma;
         surface->alphas[3] = _argbInvLuma;
+        surface->alphas[4] = _argbLuminosity;
     } else {
         TVGERR("SW_ENGINE", "Unsupported Colorspace(%d) is expected!", (int)surface->cs);
         return Result::NonSupport;
