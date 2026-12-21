@@ -349,7 +349,7 @@ typedef uint8_t (*SwAlpha)(uint8_t*);                                           
 struct SwSurface : RenderSurface
 {
     SwJoin  join;
-    SwAlpha alphas[4];                    // Alpha:0, InvAlpha:1, Luma:2, InvLuma:3
+    SwAlpha alphas[5];                    // Alpha:0, InvAlpha:1, Luma:2, InvLuma:3, Luminosity:4
     SwBlender blender = nullptr;          //blender (optional)
     SwCompositor* compositor = nullptr;   //compositor (optional)
     BlendMethod blendMethod = BlendMethod::Normal;
@@ -360,9 +360,9 @@ struct SwSurface : RenderSurface
         return alphas[idx > 3 ? 0 : idx];   //CompositeMethod has only four Matting methods.
     }
 
-    uint8_t luma(const uint32_t& c) const
+    uint8_t luminosity(const uint32_t& c) const
     {
-        return alphas[2]((uint8_t*)&c);
+        return alphas[4]((uint8_t*)&c);
     }
 
     SwSurface() = default;
