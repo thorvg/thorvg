@@ -131,6 +131,111 @@ TEST_CASE("Stroke Update", "[tvgSwEngine]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
+TEST_CASE("Wide Row Coverage", "[tvgSwEngine]")
+{
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        const uint32_t w = 6000, h = 40;
+        vector<uint32_t> buffer(w * h);
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        REQUIRE(canvas);
+        REQUIRE(canvas->target(buffer.data(), w, w, h, ColorSpace::ARGB8888) == Result::Success);
+
+        // the top edge rises and falls by a pixel every 100 pixels up to x = zigzag, which makes
+        // a cell for every pixel of row y, more cells than the box size asks for
+        auto shape = [&](uint32_t zigzag, float y, float bottom) {
+            auto shape = Shape::gen();
+            shape->moveTo(0, y);
+            for (uint32_t x = 100; x <= zigzag; x += 100)
+                shape->lineTo(x, y + (x / 100) % 2);
+            shape->lineTo(w, y);
+            shape->lineTo(w, bottom);
+            shape->lineTo(0, bottom);
+            shape->close();
+            shape->fill(255, 255, 255);
+            return shape;
+        };
+
+        auto wrong = [&](uint32_t y0, uint32_t y1) {
+            uint32_t wrong = 0;
+            for (auto y = y0; y < y1; ++y) {
+                for (uint32_t x = 0; x < w; ++x) {
+                    if (buffer[y * w + x] != 0xffffffff) ++wrong;
+                }
+            }
+            return wrong;
+        };
+
+        // Case1. A shape drawn before must not leave too small a cell pool for the next one
+        auto triangle = Shape::gen();
+        REQUIRE(triangle->moveTo(0, 0) == Result::Success);
+        REQUIRE(triangle->lineTo(5500, 0) == Result::Success);
+        REQUIRE(triangle->lineTo(0, 5) == Result::Success);
+        REQUIRE(triangle->close() == Result::Success);
+        REQUIRE(triangle->fill(255, 255, 255) == Result::Success);
+        REQUIRE(canvas->add(triangle) == Result::Success);
+        REQUIRE(canvas->add(shape(5400, 10, h)) == Result::Success);
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(wrong(11, h) == 0);
+
+        // Case2. A row of cells over the whole width
+        REQUIRE(canvas->remove() == Result::Success);
+        REQUIRE(canvas->add(shape(w, 10, h)) == Result::Success);
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(wrong(11, h) == 0);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("Complex Path Coverage", "[tvgSwEngine]")
+{
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        const uint32_t w = 200, h = 200;
+        vector<uint32_t> buffer(w * h);
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        REQUIRE(canvas);
+        REQUIRE(canvas->target(buffer.data(), w, w, h, ColorSpace::ARGB8888) == Result::Success);
+
+        auto render = [&](Shape* shape, auto covered) {
+            REQUIRE(shape->fill(255, 255, 255) == Result::Success);
+            REQUIRE(canvas->remove() == Result::Success);
+            REQUIRE(canvas->add(shape) == Result::Success);
+            REQUIRE(canvas->draw(true) == Result::Success);
+            REQUIRE(canvas->sync() == Result::Success);
+
+            // pixel aligned edges: every pixel is either fully covered or empty
+            uint32_t wrong = 0;
+            for (uint32_t y = 0; y < h; ++y) {
+                for (uint32_t x = 0; x < w; ++x) {
+                    if (buffer[y * w + x] != (covered(x, y) ? 0xffffffff : 0)) ++wrong;
+                }
+            }
+            REQUIRE(wrong == 0);
+        };
+
+        // Both paths cross every row many times, so the rasterizer keeps their cells in a grid.
+
+        // Case1. 50 vertical bars in one path
+        auto bars = Shape::gen();
+        for (int i = 0; i < 50; ++i)
+            REQUIRE(bars->appendRect(i * 4, 0, 2, h) == Result::Success);
+        render(bars, [](uint32_t x, uint32_t) { return x % 4 < 2; });
+
+        // Case2. Another such path on the same cell memory: bars at a different phase crossing every edge,
+        // with an even-odd hole over the right half
+        auto bars2 = Shape::gen();
+        for (int i = 0; i <= 40; ++i)
+            REQUIRE(bars2->appendRect(i * 5 - 2, -10, 3, h + 20) == Result::Success);
+        REQUIRE(bars2->appendRect(100, -10, w, h + 20) == Result::Success);
+        REQUIRE(bars2->fillRule(FillRule::EvenOdd) == Result::Success);
+        render(bars2, [](uint32_t x, uint32_t) { return ((x + 2) % 5 < 3) != (x >= 100); });
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
 #endif
 
 #if defined(THORVG_GL_TEST_SUPPORT)
