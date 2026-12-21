@@ -1424,7 +1424,7 @@ Scene* svgSceneBuild(SvgParserContext& ctx, Box vBox, float w, float h, AspectRa
 
     auto docNode = _sceneBuildHelper(ctx, ctx.doc, vBox, svgPath, false, 0);
 
-    if (!(viewFlag & SvgViewFlag::Viewbox)) {
+    if (docNode && !(viewFlag & SvgViewFlag::Viewbox)) {
         auto prevW = vBox.w, prevH = vBox.h;
         _updateInvalidViewSize(docNode, vBox, w, h, viewFlag);
         if ((!tvg::equal(vBox.w, prevW) || !tvg::equal(vBox.h, prevH)) && _hasUserSpaceGradients(ctx)) {
@@ -1435,19 +1435,20 @@ Scene* svgSceneBuild(SvgParserContext& ctx, Box vBox, float w, float h, AspectRa
         }
     }
 
-    if (!tvg::equal(w, vBox.w) || !tvg::equal(h, vBox.h)) {
-        Matrix m = _calculateAspectRatioMatrix(align, meetOrSlice, w, h, vBox);
-        docNode->transform(m);
-    } else if (!tvg::zero(vBox.x) || !tvg::zero(vBox.y)) {
-        docNode->translate(-vBox.x, -vBox.y);
-    }
-
     auto viewBoxClip = Shape::gen();
     viewBoxClip->appendRect(0, 0, w, h);
 
     auto clippingLayer = Scene::gen();
     clippingLayer->clip(viewBoxClip);
-    clippingLayer->add(docNode);
+    if (docNode) {
+        if (!tvg::equal(w, vBox.w) || !tvg::equal(h, vBox.h)) {
+            Matrix m = _calculateAspectRatioMatrix(align, meetOrSlice, w, h, vBox);
+            docNode->transform(m);
+        } else if (!tvg::zero(vBox.x) || !tvg::zero(vBox.y)) {
+            docNode->translate(-vBox.x, -vBox.y);
+        }
+        clippingLayer->add(docNode);
+    }
 
     ctx.doc->node.doc.vbox = vBox;
     ctx.doc->node.doc.w = w;
