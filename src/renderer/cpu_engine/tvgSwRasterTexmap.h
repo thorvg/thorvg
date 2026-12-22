@@ -158,7 +158,7 @@ static void _rasterBlendingPolygonImageSegment(TexmapCtx& ctx, int yStart, int y
                     if (feather < 255) px = ALPHA_BLEND(px, feather);
                 }
 
-                *buf = INTERPOLATE(ctx.surface->blender(ctx.surface, UNPREMULTIPLY(px), *buf), *buf, MULTIPLY(ctx.opacity, A(px)));
+                *buf = INTERPOLATE(ctx.surface->blender(ctx.surface, UNPREMULTIPLY(px) | 0xff000000, *buf), *buf, MULTIPLY(ctx.opacity, A(px)));
                 ++buf;
 
                 //Step UV horizontally

@@ -550,7 +550,7 @@ static bool _rasterScaledBlendingImage(SwSurface* surface, const SwImage& image,
         auto dst = surface->buf32 + y * surface->stride + bbox.xMin;
         for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
             auto src = scaler.sample(row);
-            *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src), *dst), *dst, MULTIPLY(opacity, A(src)));
+            *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src) | 0xff000000, *dst), *dst, MULTIPLY(opacity, A(src)));
         }
     }
     return true;
@@ -654,12 +654,12 @@ static bool _rasterScaledBlendingRleImage(SwSurface* surface, const SwImage& ima
         if (alpha == 255) {
             for (auto x = start; x < start + len; ++x, ++dst) {
                 auto src = scaler.sample(row);
-                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src), *dst), *dst, A(src));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src) | 0xff000000, *dst), *dst, A(src));
             }
         } else {
             for (auto x = start; x < start + len; ++x, ++dst) {
                 auto src = scaler.sample(row);
-                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src), *dst), *dst, MULTIPLY(alpha, A(src)));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src) | 0xff000000, *dst), *dst, MULTIPLY(alpha, A(src)));
             }
         }
     }
@@ -761,11 +761,11 @@ static bool _rasterDirectBlendingRleImage(SwSurface* surface, const SwImage& ima
         auto alpha = MULTIPLY(span->coverage, opacity);
         if (alpha == 255) {
             for (auto x = 0; x < len; ++x, ++dst, ++src) {
-                *dst = surface->blender(surface, UNPREMULTIPLY(*src), *dst);
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src) | 0xff000000, *dst), *dst, A(*src));
             }
         } else {
             for (auto x = 0; x < len; ++x, ++dst, ++src) {
-                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src), *dst), *dst, MULTIPLY(alpha, A(*src)));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src) | 0xff000000, *dst), *dst, MULTIPLY(alpha, A(*src)));
             }
         }
     }
@@ -907,11 +907,11 @@ static bool _rasterDirectMattedBlendingImage(SwSurface* surface, const SwImage& 
         auto src = sbuffer;
         if (opacity == 255) {
             for (auto dst = dbuffer; dst < dbuffer + w; ++dst, ++src, cmp += csize) {
-                *dst = INTERPOLATE(surface->blender(surface, *src, *dst), *dst, MULTIPLY(A(*src), alpha(cmp)));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src) | 0xff000000, *dst), *dst, MULTIPLY(A(*src), alpha(cmp)));
             }
         } else {
             for (auto dst = dbuffer; dst < dbuffer + w; ++dst, ++src, cmp += csize) {
-                *dst = INTERPOLATE(surface->blender(surface, *src, *dst), *dst, MULTIPLY(MULTIPLY(A(*src), alpha(cmp)), opacity));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src) | 0xff000000, *dst), *dst, MULTIPLY(MULTIPLY(A(*src), alpha(cmp)), opacity));
             }
         }
         cbuffer += compositor->image.stride * csize;
@@ -938,11 +938,11 @@ static bool _rasterDirectBlendingImage(SwSurface* surface, const SwImage& image,
         auto src = sbuffer;
         if (opacity == 255) {
             for (auto dst = dbuffer; dst < dbuffer + w; dst++, src++) {
-                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src), *dst), *dst, A(*src));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src) | 0xff000000, *dst), *dst, A(*src));
             }
         } else {
             for (auto dst = dbuffer; dst < dbuffer + w; dst++, src++) {
-                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src), *dst), *dst, MULTIPLY(opacity, A(*src)));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src) | 0xff000000, *dst), *dst, MULTIPLY(opacity, A(*src)));
             }
         }
     }
