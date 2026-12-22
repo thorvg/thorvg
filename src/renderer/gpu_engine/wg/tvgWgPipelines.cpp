@@ -141,8 +141,8 @@ WGPURenderPipeline WgPipelines::createBlendPipeline(
             if (!shaderModuleBlend) {
                 char shaderSourceBuff[16384];
                 strcpy(shaderSourceBuff, shaderBlendCode);
-                if (pipelineLayoutBlend == layoutGradientBlend) {
-                    strcat(shaderSourceBuff, cShaderSrc_Gradient_Blend);
+                if (pipelineLayoutBlend == layoutGradientBlend) strcat(shaderSourceBuff, cShaderSrc_Gradient_Blend);
+                if (pipelineLayoutBlend == layoutSolidBlend || pipelineLayoutBlend == layoutGradientBlend) {
                     strcat(shaderSourceBuff, cShaderSrc_BlendSourceOver);
                 }
                 strcat(shaderSourceBuff, cShaderSrc_BlendFuncs);
