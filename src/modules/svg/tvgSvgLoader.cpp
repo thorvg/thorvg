@@ -1709,7 +1709,7 @@ static constexpr struct
 };
 
 
-static void _cloneNode(SvgNode* from, SvgNode* parent, int depth);
+static void _cloneNode(SvgNode* from, SvgNode* parent, int& count, int depth);
 static bool _attrParseUseNode(void* data, const char* key, const char* value)
 {
     SvgParserContext* ctx = (SvgParserContext*)data;
@@ -1747,7 +1747,7 @@ static bool _attrParseUseNode(void* data, const char* key, const char* value)
                 }
                 //None of the children of nodeFrom are on the cloneNodes list, so it can be cloned immediately
                 if (!postpone) {
-                    _cloneNode(nodeFrom, node, 0);
+                    _cloneNode(nodeFrom, node, ctx->cloneCnt, 0);
                     if (nodeFrom->type == SvgNodeType::Symbol) use->symbol = nodeFrom;
                     tvg::free(id);
                 }
@@ -2775,12 +2775,12 @@ static void _copyAttr(SvgNode* to, const SvgNode* from)
 }
 
 
-static void _cloneNode(SvgNode* from, SvgNode* parent, int depth)
+static void _cloneNode(SvgNode* from, SvgNode* parent, int& count, int depth)
 {
     /* Exception handling: Prevent invalid SVG data input.
        The size is the arbitrary value, we need an experimental size. */
-    if (depth == 8192) {
-        TVGERR("SVG", "Infinite recursive call - stopped after %d calls! Svg file may be incorrectly formatted.", depth);
+    if (depth == 8192 || count == 100000) {
+        TVGERR("SVG", "Too many cloned nodes - stopped at depth %d, cloning count %d! Svg file may be incorrectly formatted.", depth, count);
         return;
     }
 
@@ -2789,17 +2789,18 @@ static void _cloneNode(SvgNode* from, SvgNode* parent, int depth)
 
     newNode = _createNode(parent, from->type);
     if (!newNode) return;
+    ++count;
 
     _styleInherit(newNode->style, parent->style);
     _copyAttr(newNode, from);
 
     for (auto& p : from->child) {
-        _cloneNode(p, newNode, depth + 1);
+        _cloneNode(p, newNode, count, depth + 1);
     }
 }
 
 
-static void _clonePostponedNodes(Inlist<SvgNodeIdPair>* cloneNodes, SvgNode* doc)
+static void _clonePostponedNodes(Inlist<SvgNodeIdPair>* cloneNodes, SvgNode* doc, int& count)
 {
     uint32_t cloneNodesCount = cloneNodes->count;
     uint32_t postponeCount = 0;
@@ -2829,7 +2830,7 @@ static void _clonePostponedNodes(Inlist<SvgNodeIdPair>* cloneNodes, SvgNode* doc
             }
             //Since none of the child nodes of nodeFrom are present in the cloneNodes list, it can be cloned immediately
             if (!postpone) {
-                _cloneNode(nodeFrom, nodeIdPair->node, 0);
+                _cloneNode(nodeFrom, nodeIdPair->node, count, 0);
                 if (nodeFrom && nodeFrom->type == SvgNodeType::Symbol && nodeIdPair->node->type == SvgNodeType::Use) {
                     nodeIdPair->node->node.use.symbol = nodeFrom;
                 }
@@ -3533,7 +3534,7 @@ void SvgLoader::run(unsigned tid)
                 if (ctx.nodesToStyle.count > 0) _cssApplyStyleToPostponeds(ctx.nodesToStyle, ctx.cssStyle);
                 if (ctx.cssStyle) cssUpdateStyle(ctx.doc, ctx.cssStyle);
 
-                if (!ctx.cloneNodes.empty()) _clonePostponedNodes(&ctx.cloneNodes, ctx.doc);
+                if (!ctx.cloneNodes.empty()) _clonePostponedNodes(&ctx.cloneNodes, ctx.doc, ctx.cloneCnt);
 
                 _updateComposite(ctx.doc, ctx.doc);
                 if (defs) _updateComposite(ctx.doc, defs);
