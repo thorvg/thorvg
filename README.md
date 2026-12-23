@@ -80,7 +80,7 @@ If your program includes the main renderer, you can seamlessly utilize ThorVG AP
 </p>
 
 ### CPU Rasterization
-ThorVG is optimized for CPU-based rasterization, with a strong focus on vector rendering in environments where GPU resources are limited, unavailable, or intentionally avoided. In representative CPU benchmarks, ThorVG delivers **2.09× the performance** of Skia (geometric mean) across common vector rendering workloads. The advantage is particularly pronounced in geometry-heavy scenarios involving rectangles, strokes, transformations, and circles, with performance gains of up to 6.59×.
+ThorVG is optimized for CPU-based rasterization, with a strong focus on vector rendering in environments where GPU resources are limited, unavailable, or intentionally avoided. In representative CPU benchmarks, ThorVG delivers **2.23× the performance** of Skia (geometric mean) across common vector rendering workloads. The advantage is particularly pronounced in geometry-heavy scenarios involving rectangles, strokes, transformations, and circles, with performance gains of up to 6.59×.
 
 #### SIMD Acceleration
 
@@ -94,7 +94,7 @@ ThorVG provides native SIMD acceleration through **AVX2 (x86/x64)** and **NEON (
 #### Test Conditions
 - Tested with 5k semi-transparent primitives, including shapes, strokes, and images, using alpha blending.
 - Image filtering was performed using bilinear interpolation.
-- Test Platform: Apple M2 Pro (macOS 26)
+- Test Platform: Apple M2 Max (macOS 26.1)
 - Render size: 2560 × 1440 (2K) for each test case
 - Versions: ThorVG v1.2, Skia v148
 
@@ -133,14 +133,14 @@ Today, ThorVG provides its own implementation of multiple rendering backends, al
 
 #### High-Performance GPU Rendering
 
-ThorVG is optimized for GPU-accelerated vector rendering through its OpenGL backend, with a strong focus on efficient rendering across diverse graphics workloads. Across 13 OpenGL workloads, ThorVG delivered **1.58× Skia’s throughput** (geometric mean). The largest speedup was **2.25×** on the linear-gradient workload.
+ThorVG is optimized for GPU-accelerated vector rendering through its OpenGL backend, with a strong focus on efficient rendering across diverse graphics workloads. Across 14 OpenGL workloads, ThorVG delivered **1.59× Skia’s throughput** (geometric mean). The largest speedup was **2.25×** on the linear-gradient workload.
 
 <p align="center">
   <img width="1900" height="auto" alt="image" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_gpu_performance.png">
 </p>
 
 > [!NOTE]
-> Benchmark results were obtained using [ThorVG's benchmark application](https://github.com/thorvg/thorvg.benchmark) on Apple M2. Actual performance may vary depending on the hardware, operating system, graphics driver, and rendering workload.
+> Benchmark results were obtained using [ThorVG's benchmark application](https://github.com/thorvg/thorvg.benchmark) on Apple M2 Max. Actual performance may vary depending on the hardware, operating system, graphics driver, and rendering workload.
 
 #### Next-Generation WebGPU Rendering
 
