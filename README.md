@@ -1,6 +1,6 @@
 [![LFX Active Contributors](https://insights.linuxfoundation.org/api/badge/active-contributors?project=thorvg&repos=https://github.com/thorvg/thorvg)](https://insights.linuxfoundation.org/project/thorvg/repository/thorvg_thorvg)
 [![CodeFactor](https://www.codefactor.io/repository/github/thorvg/thorvg/badge)](https://www.codefactor.io/repository/github/thorvg/thorvg)
-![BinarySize](https://img.shields.io/badge/Size->170kb-black)
+![BinarySize](https://img.shields.io/badge/Size->155kb-black)
 [![License](https://img.shields.io/badge/licence-MIT-green.svg?style=flat)](LICENSE)
 [![Wikipedia](https://img.shields.io/badge/Wikipedia-000000?style=flat&logo=wikipedia&logoColor=white)](https://en.wikipedia.org/wiki/Thor_Vector_Graphics)
 [![DeepWiki](https://img.shields.io/badge/DeepWiki-Doc-blue)](https://deepwiki.com/thorvg/thorvg)
@@ -60,7 +60,7 @@ The following primitives are supported by ThorVG: <br />
   <img width="750" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_structure.png">
 </p>
 
-The ThorVG core library can be built with a binary size as small as approximately **170KB**. This is significantly smaller compared to graphics engines designed primarily for desktop environments and offers the following advantages.<br />
+The ThorVG core library can be built with a binary size as small as approximately **155KB**. This is significantly smaller compared to graphics engines designed primarily for desktop environments and offers the following advantages.<br />
 
 - **Memory Efficiency**: Thanks to its low runtime memory usage, ThorVG operates stably even on low-spec systems.
 - **Fast Boot**: The library loads and initializes quickly, improving the overall startup speed of applications.
