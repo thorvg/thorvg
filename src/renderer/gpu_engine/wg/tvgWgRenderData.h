@@ -107,6 +107,7 @@ struct WgShape : WgPaint, Task
     const RenderShape* rshape;
     WgMesh bboxMesh;
     BBox bbox;
+    uint64_t stageStamp = 0;
     uint32_t strokeViewMatIdx;
     RenderUpdateFlag geometryFlags;
     FillRule fillRule;
@@ -229,7 +230,12 @@ struct WgStageBufferGeometry
     void appendStencilBatch(const Array<WgShape*>& renderShapes, WgStencilBatchRange& range);
     void initialize(WgContext& context){};
     void release(WgContext& context);
-    void clear();
+    void clear()
+    {
+        vbuffer.clear();
+        ibuffer.clear();
+    }
+
     void flush(WgContext& context);
 };
 
@@ -246,7 +252,11 @@ struct WgStageBufferSolidColor
 
     void appendRepeated(const RenderColor& value, uint32_t count);
     void release(WgContext& context);
-    void clear();
+    void clear()
+    {
+        vbuffer.clear();
+    }
+
     void flush(WgContext& context);
 };
 

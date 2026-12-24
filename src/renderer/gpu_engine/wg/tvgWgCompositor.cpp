@@ -291,6 +291,7 @@ void WgCompositor::reset(WgContext& context)
     stageBufferSolidColor.clear();
     stageBufferPaint.clear();
     stageBufferViewMat.clear();
+    ++stageStamp;
 }
 
 
@@ -382,6 +383,8 @@ void WgCompositor::requestStroke(WgShape* shape)
 
 void WgCompositor::requestShape(WgShape* shape)
 {
+    if (shape->stageStamp == stageStamp) return;
+    shape->stageStamp = stageStamp;
     requestFill(shape);
     requestStroke(shape);
     stageBufferGeometry.append(&shape->bboxMesh);
