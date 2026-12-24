@@ -358,13 +358,6 @@ static uint8x8_t ALPHA_BLEND(uint8x8_t c, uint8x8_t a)
     return vshrn_n_u16(vmull_u8(c, a), 8);
 }
 
-static uint8x8_t neonScalePixels(uint8x8_t pixels, uint32x2_t factors)
-{
-    auto expanded = vcombine_u16(vdup_n_u16(static_cast<uint16_t>(vget_lane_u32(factors, 0))),
-                                 vdup_n_u16(static_cast<uint16_t>(vget_lane_u32(factors, 1))));
-    return vmovn_u16(vshrq_n_u16(vmulq_u16(vmovl_u8(pixels), expanded), 8));
-}
-
 void neonRasterUnpremultiply(uint32_t* buffer, uint32_t width)
 {
     const auto mask = vdupq_n_u32(255);
@@ -444,16 +437,24 @@ uint32_t neonRasterDownScaler(const uint32_t* src, uint32_t stride, uint32_t w, 
     return (c[0] << 24) | (c[1] << 16) | (c[2] << 8) | c[3];
 }
 
+// pixels * (256 - alpha) / 256
+static inline uint8x16_t neonFadePixels(uint8x16_t pixels, uint8x16_t alpha)
+{
+    auto lo = vmlsl_u8(vshlq_n_u16(vmovl_u8(vget_low_u8(pixels)), 8), vget_low_u8(pixels), vget_low_u8(alpha));
+    auto hi = vmlsl_u8(vshlq_n_u16(vmovl_u8(vget_high_u8(pixels)), 8), vget_high_u8(pixels), vget_high_u8(alpha));
+    return vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
+}
+
 void neonRasterTranslucentPixels(uint32_t* dst, uint32_t* src, uint32_t len, uint8_t opacity)
 {
-    const auto opacityVec = vdup_n_u32(opacity + 1);
+    const auto transparency = vdupq_n_u8(255 - opacity);
     uint32_t i = 0;
-    for (; len - i >= 2; i += 2) {
-        auto source = vld1_u8(reinterpret_cast<const uint8_t*>(src + i));
-        if (opacity != 255) source = neonScalePixels(source, opacityVec);
-        auto inverse = vsub_u32(vdup_n_u32(256), vshr_n_u32(vreinterpret_u32_u8(source), 24));
-        auto target = vld1_u8(reinterpret_cast<const uint8_t*>(dst + i));
-        vst1_u8(reinterpret_cast<uint8_t*>(dst + i), vadd_u8(source, neonScalePixels(target, inverse)));
+    for (; len - i >= 4; i += 4) {
+        auto source = vreinterpretq_u8_u32(vld1q_u32(src + i));
+        if (opacity != 255) source = neonFadePixels(source, transparency);
+        auto alpha = vreinterpretq_u8_u32(vmulq_n_u32(vshrq_n_u32(vreinterpretq_u32_u8(source), 24), 0x01010101));
+        auto target = vreinterpretq_u8_u32(vld1q_u32(dst + i));
+        vst1q_u32(dst + i, vreinterpretq_u32_u8(vaddq_u8(source, neonFadePixels(target, alpha))));
     }
     cRasterTranslucentPixels(dst + i, src + i, len - i, opacity);
 }
