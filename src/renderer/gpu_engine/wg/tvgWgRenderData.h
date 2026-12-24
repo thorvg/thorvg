@@ -28,7 +28,6 @@
 #include "tvgWgShaderTypes.h"
 
 struct WgTextureMgr;
-struct WgStageBufferSolidColor;
 
 struct WgGradientTexture
 {
@@ -76,13 +75,14 @@ struct WgPaint
 {
     RenderRegion viewport;
     Array<WgPaint*> clips;
-    Matrix transform;
+    BBox bbox;
 
     virtual ~WgPaint(){};
     virtual void release(WgContext& context) = 0;
     virtual RenderRegion region() = 0;
     virtual Type type() { return Type::Undefined; };
     void assign(const Array<RenderData>& clips);
+    RenderRegion clippedBounds() const;
 };
 
 struct WgShape : WgPaint, Task
@@ -106,7 +106,7 @@ struct WgShape : WgPaint, Task
 
     const RenderShape* rshape;
     WgMesh bboxMesh;
-    BBox bbox;
+    Matrix transform;
     uint32_t strokeViewMatIdx;
     RenderUpdateFlag geometryFlags;
     FillRule fillRule;
@@ -141,6 +141,7 @@ struct WgImage : WgPaint
     WGPUBindGroup bindGroup{};
     WgMesh mesh;
     uint16_t stamp = 0;
+    uint8_t opacity = 255;
     FilterMethod filter = FilterMethod::Bilinear;
 
     void update(const RenderSurface* surface, const Matrix& transform);
@@ -156,32 +157,23 @@ struct WgImage : WgPaint
 
 struct WgGeometryRange
 {
-    size_t vertexOffset;
-    size_t indexOffset;
+    uint32_t vertexOffset;
+    uint32_t indexOffset;
     uint32_t vertexCount;
     uint32_t indexCount;
 };
 
-struct WgSolidBatchRange : WgGeometryRange
+struct WgShapeBatchRange : WgGeometryRange
 {
+    WgGeometryRange cover{};
     size_t colorOffset{};
     RenderRegion viewport;
+    bool solidOnly = true;
 };
 
 struct WgImageBatchRange : WgGeometryRange
 {
-    size_t texCoordOffset{};
     RenderRegion viewport;
-};
-
-struct WgStencilBatchRange
-{
-    WgGeometryRange stencil;
-    WgGeometryRange cover;
-    size_t colorOffset{};
-    RenderRegion viewport;
-    FillRule fillRule;
-    bool solidOnly;
 };
 
 struct WgRenderEffect
@@ -217,16 +209,13 @@ struct WgStageBufferGeometry
 {
     Array<uint8_t> vbuffer;
     Array<uint8_t> ibuffer;
-    void appendBatch(const Array<WgShape*>& renderShapes, WgGeometryRange& range, bool cover);
 
     WGPUBuffer vbuffer_gpu{};
     WGPUBuffer ibuffer_gpu{};
 
     void append(WgMesh* meshData);
     void append(WgImage* renderPicture);
-    void appendSolidBatch(const Array<WgShape*>& renderShapes, WgStageBufferSolidColor& colors, WgSolidBatchRange& range);
     void appendImageBatch(const Array<WgImage*>& renderImages, WgImageBatchRange& range);
-    void appendStencilBatch(const Array<WgShape*>& renderShapes, WgStencilBatchRange& range);
     void initialize(WgContext& context){};
     void release(WgContext& context);
     void clear();
@@ -244,7 +233,7 @@ struct WgStageBufferSolidColor
         return vbuffer.count - 1;
     }
 
-    void appendRepeated(const RenderColor& value, uint32_t count);
+    RenderColor* reserve(uint32_t count, size_t& offset);
     void release(WgContext& context);
     void clear();
     void flush(WgContext& context);
