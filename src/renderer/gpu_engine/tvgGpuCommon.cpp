@@ -875,8 +875,9 @@ bool gpuPointInQuad(const Point& p, const Point (&triangle)[6])
     return gpuPointInTriangle(p, triangle[0], triangle[1], triangle[2]) || gpuPointInTriangle(p, triangle[3], triangle[4], triangle[5]);
 }
 
-bool gpuPointInAnyMesh(const Point& p, const Point* vertices, const uint32_t* indices, uint32_t count)
+bool gpuPointInStrokeMesh(const Point& p, const Point* vertices, const uint32_t* indices, uint32_t count, bool winding)
 {
+    if (winding) return gpuPointInFillMesh(p, vertices, indices, count, FillRule::NonZero);
     for (uint32_t i = 0; i < count; i += 3) {
         if (gpuPointInTriangle(p, vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]])) return true;
     }

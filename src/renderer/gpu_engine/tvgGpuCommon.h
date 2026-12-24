@@ -52,8 +52,8 @@ static inline StrokeJoin gpuCubicJoin(const Point& prevDir, const Point& dir, fl
 }
 
 bool gpuPointInTriangle(const Point& p, const Point& a, const Point& b, const Point& c);
-bool gpuPointInAnyMesh(const Point& p, const Point* vertices, const uint32_t* indices, uint32_t count);
 bool gpuPointInFillMesh(const Point& p, const Point* vertices, const uint32_t* indices, uint32_t count, FillRule rule);
+bool gpuPointInStrokeMesh(const Point& p, const Point* vertices, const uint32_t* indices, uint32_t count, bool winding);
 bool gpuPointInQuad(const Point& p, const Point (&triangle)[6]);
 
 // Conservative triangle-fan safety check
