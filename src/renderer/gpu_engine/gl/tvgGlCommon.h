@@ -203,10 +203,12 @@ struct GlConicGradientBlock
 struct GlCompositor : RenderCompositor
 {
     RenderRegion bbox;
+    RenderRegion source{INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
     CompositionFlag flags;
     BlendMethod blendMethod = BlendMethod::Normal;
+    bool trackSource;
 
-    GlCompositor(const RenderRegion& box, CompositionFlag flags) : bbox(box), flags(flags) {}
+    GlCompositor(const RenderRegion& box, CompositionFlag flags, bool trackSource) : bbox(box), flags(flags), trackSource(trackSource) {}
 };
 
 #endif /* _TVG_GL_COMMON_H_ */
