@@ -74,6 +74,36 @@ atomic<ColorSpace> BitmapLoader::cs{ColorSpace::ARGB8888};
 
 static Key _key;
 static Inlist<tvg::Loader> _activeLoaders;
+static tvg::Loader* _buckets[256];
+
+static tvg::Loader** _bucket(uintptr_t key)
+{
+    return &_buckets[((key >> 4) ^ (key >> 12) ^ (key >> 20)) & 255];
+}
+
+static void _activate(tvg::Loader* loader)
+{
+    ScopedLock lock(_key);
+    _activeLoaders.back(loader);
+    if (!loader->hashkey) return;
+    auto link = _bucket(loader->hashkey);
+    while (*link) {
+        link = &(*link)->chain;
+    }
+    *link = loader;
+}
+
+static void _deactivate(tvg::Loader* loader)
+{
+    _activeLoaders.remove(loader);
+    if (!loader->hashkey) return;
+    auto link = _bucket(loader->hashkey);
+    while (*link && *link != loader) {
+        link = &(*link)->chain;
+    }
+    if (*link) *link = loader->chain;
+    loader->chain = nullptr;
+}
 
 static tvg::Loader* _find(FileType type)
 {
@@ -190,7 +220,7 @@ static tvg::Loader* _findFromCache(const char* data, const char* mimeType)
 
     ScopedLock lock(_key);
 
-    INLIST_FOREACH(_activeLoaders, loader) {
+    for (auto loader = *_bucket(key); loader; loader = loader->chain) {
         if (loader->type == type && loader->hashkey == key) {
             ++loader->sharing;
             return loader;
@@ -213,7 +243,7 @@ bool LoaderMgr::term()
     // force clean up the font loaders which is globally used.
     INLIST_SAFE_FOREACH(_activeLoaders, loader) {
         if (loader->type != FileType::Sfnt) continue;
-        _activeLoaders.remove(loader);
+        _deactivate(loader);
         delete (loader);
     }
     return true;
@@ -224,7 +254,7 @@ bool LoaderMgr::retrieve(Loader* loader)
     if (!loader) return false;
 
     if (loader->close()) {
-        if (loader->cached) _activeLoaders.remove(loader);
+        if (loader->cached) _deactivate(loader);
         delete (loader);
     }
     return true;
@@ -243,10 +273,7 @@ tvg::Loader* LoaderMgr::loader(const char* filename, LoaderOps& ops, Result& ret
         // respect the return value here, but ignore trials with unknown MIME types.
         ret = loader->open(filename, ops);
         if (ret == Result::Success) {
-            if (loader->cache(filename)) {
-                ScopedLock lock(_key);
-                _activeLoaders.back(loader);
-            }
+            if (loader->cache(filename)) _activate(loader);
             return loader;
         }
         delete (loader);
@@ -258,10 +285,7 @@ tvg::Loader* LoaderMgr::loader(const char* filename, LoaderOps& ops, Result& ret
     for (int i = 0; i < static_cast<int>(FileType::Unknown); i++) {
         if (auto loader = _find(static_cast<FileType>(i))) {
             if (loader->open(filename, ops) == Result::Success) {
-                if (loader->cache(filename)) {
-                    ScopedLock lock(_key);
-                    _activeLoaders.back(loader);
-                }
+                if (loader->cache(filename)) _activate(loader);
                 return loader;
             }
             delete (loader);
@@ -295,10 +319,7 @@ tvg::Loader* LoaderMgr::loader(const char* data, uint32_t size, const char* mime
             // respect the return value here, but ignore trials with unknown MIME types.
             ret = loader->open(data, size, ops);
             if (ret == Result::Success) {
-                if (ops.owner == Ownership::Borrow && loader->cache(HASH_KEY(data))) {
-                    ScopedLock lock(_key);
-                    _activeLoaders.back(loader);
-                }
+                if (ops.owner == Ownership::Borrow && loader->cache(HASH_KEY(data))) _activate(loader);
                 return loader;
             } else {
                 TVGLOG("LOADER", "Given mimetype \"%s\" seems incorrect or not supported.", mimeType);
@@ -314,10 +335,7 @@ tvg::Loader* LoaderMgr::loader(const char* data, uint32_t size, const char* mime
         auto loader = _find(static_cast<FileType>(i));
         if (!loader) continue;
         if (loader->open(data, size, ops) == Result::Success) {
-            if (ops.owner == Ownership::Borrow && loader->cache(HASH_KEY(data))) {
-                ScopedLock lock(_key);
-                _activeLoaders.back(loader);
-            }
+            if (ops.owner == Ownership::Borrow && loader->cache(HASH_KEY(data))) _activate(loader);
             return loader;
         }
         delete (loader);
@@ -341,10 +359,7 @@ tvg::Loader* LoaderMgr::loader(const uint32_t* data, uint32_t stride, uint32_t w
     // function is dedicated for raw images only
     auto loader = new RawLoader;
     if (loader->open(data, stride, w, h, cs, owner)) {
-        if (owner != Ownership::Copy && loader->cache(HASH_KEY((const char*)data))) {
-            ScopedLock lock(_key);
-            _activeLoaders.back(loader);
-        }
+        if (owner != Ownership::Copy && loader->cache(HASH_KEY((const char*)data))) _activate(loader);
         return loader;
     }
     delete (loader);
@@ -368,8 +383,7 @@ tvg::Loader* LoaderMgr::loader(const char* name, const char* data, uint32_t size
     if (loader->open(data, size, ops) == Result::Success) {
         loader->name = duplicate(name);
         loader->cached = true;  // force it.
-        ScopedLock lock(_key);
-        _activeLoaders.back(loader);
+        _activate(loader);
         return loader;
     }
 
