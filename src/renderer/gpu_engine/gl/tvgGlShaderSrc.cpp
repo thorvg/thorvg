@@ -1143,11 +1143,10 @@ const char* FEATHER_HORIZONTAL = TVG_COMPOSE_SHADER(
         p.x = clamp(int(float(p.x) * pitch - phase.x), 0, int(size.x) - 1);
         vec4 sum = texelFetch(uSrcTexture, p, 0);
         bool inside = sum.a > 0.0;
-        // Only the distance to the opposite class is nonzero. Blue selects its side.
+        float cap = sum.a;
+        // Only the distance to the opposite class is nonzero.
         float d = 255.0;
         float side = 0.0;
-        float peak = sum.a;
-        float cap = sum.a;
         int radius = int(ceil(widths.x));
         int limit = inside ? max(radius, int(min(255.0, ceil(widths.y + 0.5)))) : radius;
         int last = int(size.x) - 1;
@@ -1164,16 +1163,16 @@ const char* FEATHER_HORIZONTAL = TVG_COMPOSE_SHADER(
                 continue;
             }
             float cost = float(i * i);
-            // Keep the peak for narrow strokes and a local bound with a 15 px half-weight
-            // radius so remote opaque pixels cannot dictate a translucent edge's opacity.
-            peak = max(peak, a);
+            // Bound coverage with a 15 px half-weight radius for thin strokes.
             cap = max(cap, a * 225.0 / (225.0 + cost));
             float w = bias / (bias + cost);
             sum += (l + r) * (w * w);
         }
-        // Store unassociated color and undo attenuation at the nearest occupied texel.
+        // Store the row weight in BA alongside the direction bit. The fourth root
+        // preserves faint taps and fits even 511 full samples in seven integer bits.
         vec2 dx = inside ? vec2(0.0, d) : vec2(d, 0.0);
-        field = vec4(dx / 255.0, side, peak);
+        float weight = sqrt(sqrt(sum.a)) * 16.0;
+        field = vec4(dx / 255.0, (side * 128.0 + floor(weight)) / 255.0, fract(weight));
         color = vec4(sum.rgb / max(sum.a, 1e-12), cap * (1.0 + dx.x * dx.x / 225.0));
     }
 );
@@ -1192,13 +1191,16 @@ const char* FEATHER_VERTICAL = TVG_COMPOSE_SHADER(
     };
     out vec4 FragColor;
 
-    vec4 tint(ivec2 p, float x, float dy2, inout float cap)
+    vec4 tint(ivec2 p, vec4 row, float cost, inout float cap)
     {
         vec4 c = texelFetch(uDstTexture, p, 0);
-        float cost = dy2 + x * x;
-        cap = max(cap, c.a / (225.0 + cost));
-        float w = 1.0 / (bias + cost);
-        return vec4(c.rgb, 1.0) * (w * w * c.a);
+        float x = row.r * 255.0;
+        cap = max(cap, c.a / (225.0 + x * x + cost));
+        // Restore the weighted row alpha and apply the same kernel vertically.
+        // The common scale cancels when the final color is normalized.
+        float weight = row.b * 255.0 - (row.b > 0.5 ? 128.0 : 0.0) + row.a;
+        float w = weight * weight * (bias / (bias + cost));
+        return vec4(c.rgb, 1.0) * (w * w);
     }
 
     // Keep the original premultiplied color for existing coverage.
@@ -1228,6 +1230,32 @@ const char* FEATHER_VERTICAL = TVG_COMPOSE_SHADER(
         return true;
     }
 
+    // Follow the faint end of a soft ramp. A thin antialiased stroke can
+    // split its coverage across neighboring pixels without a filled interior.
+    float coverage(ivec2 q, ivec2 inward, ivec2 last, float edge, float bound)
+    {
+        if (edge >= bound) return edge;
+        float low = edge;
+        float high = edge;
+        ivec2 probe = q + 2 * inward;
+        // Probe two pixels inward so the 3x3 neighborhood fits on diagonal edges.
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                ivec2 offset = ivec2(x, y);
+                float alpha = texelFetch(uSrcTexture, clamp(q + offset, ivec2(0), last), 0).a;
+                if (alpha > 0.0) low = min(low, alpha);
+                if (alpha > high) {
+                    high = alpha;
+                    probe = q + 2 * offset;
+                }
+            }
+        }
+        // A single antialiasing step can reach full coverage in one texel.
+        if (high >= bound && low + 0.5 / 255.0 >= 0.25 * bound) return high;
+        if (high <= 0.25 * bound || interior(probe, last)) return low;
+        return mix(low, bound, smoothstep(0.25 * bound, 0.5 * bound, high));
+    }
+
     void main()
     {
         ivec2 p = ivec2(gl_FragCoord.xy);
@@ -1251,6 +1279,12 @@ const char* FEATHER_VERTICAL = TVG_COMPOSE_SHADER(
             vec4 top = mix(resolve(src, a, ceiling), resolve(src, ivec2(b.x, a.y), ceiling), t.x);
             vec4 bottom = mix(resolve(src, ivec2(a.x, b.y), ceiling), resolve(src, b, ceiling), t.x);
             FragColor = mix(top, bottom, t.y);
+            // A coarse cell may straddle a soft edge. An occupied texel has a signed
+            // distance of at least -0.5, even with partial coverage.
+            if (widths.y > 0.0 && FragColor.a < src.a) {
+                float fade = smoothstep(-widths.x, widths.y, -0.5);
+                if (FragColor.a < src.a * fade) FragColor = src * fade;
+            }
             return;
         }
         bool coarse = pitch > 1.0;
@@ -1268,12 +1302,11 @@ const char* FEATHER_VERTICAL = TVG_COMPOSE_SHADER(
         // identifies the source samples needed to recover subpixel coverage.
         vec4 row = texelFetch(uBlrTexture, p, 0);
         float best = (inside ? row.g : row.r) * 255.0;
-        vec2 delta = vec2(row.b > 0.0 ? best : -best, 0.0);
+        vec2 delta = vec2(row.b > 0.5 ? best : -best, 0.0);
         best *= best;
-        float peak = row.a;
         float cap = 0.0;
         bool spread = widths.x > 0.0 && (coarse || src.a < 1.0);
-        vec4 sum = spread ? tint(p, row.r * 255.0, 0.0, cap) : src;
+        vec4 sum = spread ? tint(p, row, 0.0, cap) : src;
         // Translucent edges need the same outer search radius on both axes.
         int radius = spread ? int(ceil(widths.x)) : 0;
         int limit = inside ? max(radius, int(min(255.0, ceil(widths.y + 0.5)))) : radius;
@@ -1288,12 +1321,16 @@ const char* FEATHER_VERTICAL = TVG_COMPOSE_SHADER(
             float x = (inside ? min(l.g, r.g) : min(l.r, r.r)) * 255.0;
             if (cost + x * x < best) {
                 best = cost + x * x;
-                delta = vec2((up ? l.b : r.b) > 0.0 ? x : -x, up ? i : -i);
+                delta = vec2((up ? l.b : r.b) > 0.5 ? x : -x, up ? i : -i);
+            }
+            // Later rows cannot reach the 3x3 neighborhood of an interior pixel.
+            if (i == 1 && !coarse && inside && widths.y == 0.0 && best >= 3.0) {
+                FragColor = src;
+                return;
             }
             if (i <= radius) {
-                peak = max(peak, max(l.a, r.a));
-                sum += tint(u, l.r * 255.0, cost, cap);
-                sum += tint(v, r.r * 255.0, cost, cap);
+                sum += tint(u, l, cost, cap);
+                sum += tint(v, r, cost, cap);
             }
         }
 
@@ -1301,17 +1338,13 @@ const char* FEATHER_VERTICAL = TVG_COMPOSE_SHADER(
         vec2 axis = abs(delta.x) > abs(delta.y) ? vec2(sign(delta.x), 0.0) : vec2(0.0, sign(delta.y));
         ivec2 q = center + ivec2(roundEven(delta)) - (inside ? ivec2(axis) : ivec2(0));
         float edge = texelFetch(uSrcTexture, clamp(q, ivec2(0), last), 0).a;
-        float back = texelFetch(uSrcTexture, clamp(q + ivec2(inside ? -axis : axis), ivec2(0), last), 0).a;
         float d = sqrt(best);
         float a = src.a;
-        if (!inside) {
-            float alpha = max(edge, back);
-            // Give an antialiased tip two more pixels to reach its local peak.
-            float pad = alpha < cap * (225.0 + best) * 0.95 ? 2.0 : 0.0;
-            a = max(alpha, min(peak, cap * (225.0 + (d + pad) * (d + pad))));
-        } else if (spread && (coarse || best < 3.0)) {
-            // At full resolution, adjust coverage only alongside a transparent texel.
-            a = max(a, max(back, min(peak, cap * 225.0)));
+        if (!inside || (spread && (coarse || best < 3.0))) {
+            float bound = min(1.0, cap * (225.0 + (inside ? 0.0 : best)));
+            a = coverage(q, ivec2(inside ? -axis : axis), last, edge, bound);
+            // A diagonal boundary can put the current pixel outside the edge samples.
+            if (!coarse) a = max(a, src.a);
         }
         d = (inside ? d - 0.5 : 0.5 - d) - max(0.0, 1.0 - edge / max(a, 1e-6));
         float fade = smoothstep(-widths.x, widths.y, d);

@@ -945,11 +945,10 @@ const char* cShaderSrc_Feather = TVG_COMPOSE_SHADER(
         let p = vec2i(clamp(i32(floor(pos.x) * params.pitch - params.phase.x), 0, i32(params.size.x) - 1), i32(pos.y));
         var sum = textureLoad(source, p, 0);
         let inside = sum.a > 0.0;
-        // Only the distance to the opposite class is nonzero. Blue selects its side.
+        var cap = sum.a;
+        // Only the distance to the opposite class is nonzero.
         var d = 255.0;
         var side = 0.0;
-        var peak = sum.a;
-        var cap = sum.a;
         let widths = params.widths;
         let radius = i32(ceil(widths.x));
         let limit = select(radius, max(radius, i32(min(255.0, ceil(widths.y + 0.5)))), inside);
@@ -967,24 +966,28 @@ const char* cShaderSrc_Feather = TVG_COMPOSE_SHADER(
                 continue;
             }
             let cost = f32(i * i);
-            // Keep the peak for narrow strokes and a local bound with a 15 px half-weight
-            // radius so remote opaque pixels cannot dictate a translucent edge's opacity.
-            peak = max(peak, a);
+            // Bound coverage with a 15 px half-weight radius for thin strokes.
             cap = max(cap, a * 225.0 / (225.0 + cost));
             let w = params.bias / (params.bias + cost);
             sum += (l + r) * (w * w);
         }
-        // Store unassociated color and undo attenuation at the nearest occupied texel.
+        // Store the row weight in BA alongside the direction bit. The fourth root
+        // preserves faint taps and fits even 511 full samples in seven integer bits.
         let dx = select(vec2f(d, 0.0), vec2f(0.0, d), inside);
-        return Row(vec4f(dx / 255.0, side, peak), vec4f(sum.rgb / max(sum.a, 1e-12), cap * (1.0 + dx.x * dx.x / 225.0)));
+        let weight = sqrt(sqrt(sum.a)) * 16.0;
+        return Row(vec4f(dx / 255.0, (side * 128.0 + floor(weight)) / 255.0, fract(weight)),
+                   vec4f(sum.rgb / max(sum.a, 1e-12), cap * (1.0 + dx.x * dx.x / 225.0)));
     }
 
-    fn tint(p: vec2i, x: f32, dy2: f32, cap: ptr<function, f32>) -> vec4f {
+    fn tint(p: vec2i, row: vec4f, cost: f32, cap: ptr<function, f32>) -> vec4f {
         let c = textureLoad(color, p, 0);
-        let cost = dy2 + x * x;
-        *cap = max(*cap, c.a / (225.0 + cost));
-        let w = 1.0 / (params.bias + cost);
-        return vec4f(c.rgb, 1.0) * (w * w * c.a);
+        let x = row.r * 255.0;
+        *cap = max(*cap, c.a / (225.0 + x * x + cost));
+        // Restore the weighted row alpha and apply the same kernel vertically.
+        // The common scale cancels when the final color is normalized.
+        let weight = row.b * 255.0 - select(0.0, 128.0, row.b > 0.5) + row.a;
+        let w = weight * weight * (params.bias / (params.bias + cost));
+        return vec4f(c.rgb, 1.0) * (w * w);
     }
 
     // Keep the original premultiplied color for existing coverage.
@@ -992,6 +995,31 @@ const char* cShaderSrc_Feather = TVG_COMPOSE_SHADER(
         if (halo.a < src.a) { return select(src, src * (halo.a / src.a), params.widths.y > 0.0); }
         if (params.widths.x == 0.0 || halo.a == 0.0) { return src; }
         return src + halo * (1.0 - src.a / halo.a);
+    }
+
+    // Follow the faint end of a soft ramp. A thin antialiased stroke can
+    // split its coverage across neighboring pixels without a filled interior.
+    fn coverage(q: vec2i, inward: vec2i, last: vec2i, edge: f32, bound: f32) -> f32 {
+        if (edge >= bound) { return edge; }
+        var low = edge;
+        var high = edge;
+        var probe = q + 2 * inward;
+        // Probe two pixels inward so the 3x3 neighborhood fits on diagonal edges.
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
+                let offset = vec2i(x, y);
+                let alpha = textureLoad(source, clamp(q + offset, vec2i(0), last), 0).a;
+                if (alpha > 0.0) { low = min(low, alpha); }
+                if (alpha > high) {
+                    high = alpha;
+                    probe = q + 2 * offset;
+                }
+            }
+        }
+        // A single antialiasing step can reach full coverage in one texel.
+        if (high >= bound && low + 0.5 / 255.0 >= 0.25 * bound) { return high; }
+        if (high <= 0.25 * bound || interior(probe)) { return low; }
+        return mix(low, bound, smoothstep(0.25 * bound, 0.5 * bound, high));
     }
 
     @fragment
@@ -1009,13 +1037,12 @@ const char* cShaderSrc_Feather = TVG_COMPOSE_SHADER(
         // identifies the source samples needed to recover subpixel coverage.
         let row = textureLoad(field, p, 0);
         var best = select(row.r, row.g, inside) * 255.0;
-        var delta = vec2f(select(-best, best, row.b > 0.0), 0.0);
+        var delta = vec2f(select(-best, best, row.b > 0.5), 0.0);
         best *= best;
-        var peak = row.a;
         var cap = 0.0;
         let spread = widths.x > 0.0 && (coarse || src.a < 1.0);
         var sum = src;
-        if (spread) { sum = tint(p, row.r * 255.0, 0.0, &cap); }
+        if (spread) { sum = tint(p, row, 0.0, &cap); }
         // Translucent edges need the same outer search radius on both axes.
         let radius = select(0, i32(ceil(widths.x)), spread);
         let limit = select(radius, max(radius, i32(min(255.0, ceil(widths.y + 0.5)))), inside);
@@ -1030,12 +1057,13 @@ const char* cShaderSrc_Feather = TVG_COMPOSE_SHADER(
             let x = select(min(l.r, r.r), min(l.g, r.g), inside) * 255.0;
             if (cost + x * x < best) {
                 best = cost + x * x;
-                delta = vec2f(select(-x, x, select(r.b, l.b, up) > 0.0), f32(select(i, -i, up)));
+                delta = vec2f(select(-x, x, select(r.b, l.b, up) > 0.5), f32(select(i, -i, up)));
             }
+            // Later rows cannot reach the 3x3 neighborhood of an interior pixel.
+            if (i == 1 && !coarse && inside && widths.y == 0.0 && best >= 3.0) { return src; }
             if (i <= radius) {
-                peak = max(peak, max(l.a, r.a));
-                sum += tint(u, l.r * 255.0, cost, &cap);
-                sum += tint(v, r.r * 255.0, cost, &cap);
+                sum += tint(u, l, cost, &cap);
+                sum += tint(v, r, cost, &cap);
             }
         }
 
@@ -1043,17 +1071,13 @@ const char* cShaderSrc_Feather = TVG_COMPOSE_SHADER(
         let axis = select(vec2i(0, i32(sign(delta.y))), vec2i(i32(sign(delta.x)), 0), abs(delta.x) > abs(delta.y));
         let q = center + vec2i(round(delta)) - select(vec2i(0), axis, inside);
         let edge = textureLoad(source, clamp(q, vec2i(0), last), 0).a;
-        let back = textureLoad(source, clamp(q + select(axis, -axis, inside), vec2i(0), last), 0).a;
         var d = sqrt(best);
         var a = src.a;
-        if (!inside) {
-            let alpha = max(edge, back);
-            // Give an antialiased tip two more pixels to reach its local peak.
-            let pad = select(0.0, 2.0, alpha < cap * (225.0 + best) * 0.95);
-            a = max(alpha, min(peak, cap * (225.0 + (d + pad) * (d + pad))));
-        } else if (spread && (coarse || best < 3.0)) {
-            // At full resolution, adjust coverage only alongside a transparent texel.
-            a = max(a, max(back, min(peak, cap * 225.0)));
+        if (!inside || (spread && (coarse || best < 3.0))) {
+            let bound = min(1.0, cap * (225.0 + select(best, 0.0, inside)));
+            a = coverage(q, select(axis, -axis, inside), last, edge, bound);
+            // A diagonal boundary can put the current pixel outside the edge samples.
+            if (!coarse) { a = max(a, src.a); }
         }
         d = select(0.5 - d, d - 0.5, inside) - max(0.0, 1.0 - edge / max(a, 1e-6));
         let fade = smoothstep(-widths.x, widths.y, d);
@@ -1102,7 +1126,14 @@ const char* cShaderSrc_Feather = TVG_COMPOSE_SHADER(
         let b = min(a + 1, vec2i(ceil((params.size - 1.0 + params.phase) / params.pitch)));
         let top = mix(resolve(src, a, ceiling), resolve(src, vec2i(b.x, a.y), ceiling), t.x);
         let bottom = mix(resolve(src, vec2i(a.x, b.y), ceiling), resolve(src, b, ceiling), t.x);
-        return mix(top, bottom, t.y);
+        let result = mix(top, bottom, t.y);
+        // A coarse cell may straddle a soft edge. An occupied texel has a signed
+        // distance of at least -0.5, even with partial coverage.
+        if (params.widths.y > 0.0 && result.a < src.a) {
+            let fade = smoothstep(-params.widths.x, params.widths.y, -0.5);
+            if (result.a < src.a * fade) { return src * fade; }
+        }
+        return result;
     }
 );
 
