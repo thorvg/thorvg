@@ -317,24 +317,9 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     return out;
 }
 
-struct FragData { Sc: vec3f, Sa: f32, So: f32, Dc: vec3f, Da: f32 };
-fn getFragData(in: VertexOutput) -> FragData {
-    // get source data
-    let colorSrc = in.vColor;
-    let colorDst = textureLoad(uTextureDst, vec2i(in.position.xy), 0);
-    // fill fragment data
-    var data: FragData;
-    data.Sc = colorSrc.rgb;
-    data.Sa = colorSrc.a;
-    data.So = 1.0;
-    data.Dc = colorDst.rgb;
-    data.Da = colorDst.a;
-    data.Sc = data.Sa * data.So * data.Sc;
-    data.Sa = data.Sa * data.So;
-    return data;
-};
-
-fn postProcess(d: FragData, R: vec4f) -> vec4f { return R; };
+fn sourceColor(in: VertexOutput) -> vec4f {
+    return in.vColor;
+}
 )";
 
 const char* cShaderSrc_Linear_Blend = R"(
@@ -450,16 +435,9 @@ fn getGradientColor(in: VertexOutput) -> vec4f {
 )";
 
 const char* cShaderSrc_Gradient_Blend = R"(
-fn getFragData(in: VertexOutput) -> FragData {
-    let colorSrc = getGradientColor(in);
-    let colorDst = textureLoad(uTextureDst, vec2i(in.position.xy), 0);
-    var data: FragData;
-    data.Sc = colorSrc.rgb;
-    data.Sa = colorSrc.a * uPaintSettings.options.a;
-    data.Dc = colorDst.rgb / select(colorDst.a, 1.0, colorDst.a == 0.0);
-    data.Da = 1.0;
-    data.backdrop = colorDst;
-    return data;
+fn sourceColor(in: VertexOutput) -> vec4f {
+    let color = getGradientColor(in);
+    return vec4f(color.rgb, color.a * uPaintSettings.options.a);
 }
 )";
 
@@ -467,6 +445,19 @@ fn getFragData(in: VertexOutput) -> FragData {
 // postProcess applies source-over with the original premultiplied backdrop.
 const char* cShaderSrc_BlendSourceOver = R"(
 struct FragData { Sc: vec3f, Sa: f32, Dc: vec3f, Da: f32, backdrop: vec4f };
+
+fn getFragData(in: VertexOutput) -> FragData {
+    let colorSrc = sourceColor(in);
+    let colorDst = textureLoad(uTextureDst, vec2i(in.position.xy), 0);
+    var data: FragData;
+    data.Sc = colorSrc.rgb;
+    data.Sa = colorSrc.a;
+    data.Dc = colorDst.rgb / select(colorDst.a, 1.0, colorDst.a == 0.0);
+    data.Da = 1.0;
+    data.backdrop = colorDst;
+    return data;
+}
+
 fn postProcess(d: FragData, R: vec4f) -> vec4f {
     let Da = d.backdrop.a;
     return vec4f(mix(d.Sc, R.rgb, Da) * d.Sa + d.backdrop.rgb * (1.0 - d.Sa), d.Sa + Da * (1.0 - d.Sa));

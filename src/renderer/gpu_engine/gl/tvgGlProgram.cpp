@@ -253,7 +253,7 @@ GlProgram* GlPrograms::blend(BlendMethod method, GlBlendSource source)
         snprintf(frag, sizeof(frag), "%s%s%s%s", header, lumHelper, satHelper, shaderFunc[methodInd]);
         program = new GlProgram(BLIT_VERT_SHADER, frag);
     } else if (source == GlBlendSource::Solid) {
-        snprintf(frag, sizeof(frag), "%s%s%s%s", BLEND_SHAPE_SOLID_FRAG_HEADER, lumHelper, satHelper, shaderFunc[methodInd]);
+        snprintf(frag, sizeof(frag), "%s%s%s%s%s", BLEND_SHAPE_SOLID_FRAG_HEADER, BLEND_SHAPE_SOURCE_OVER, lumHelper, satHelper, shaderFunc[methodInd]);
         program = new GlProgram(COLOR_VERT_SHADER, frag);
     } else {
         const char* block;
@@ -273,10 +273,10 @@ GlProgram* GlPrograms::blend(BlendMethod method, GlBlendSource source)
                 break;
             default: return nullptr;
         }
-        snprintf(frag, sizeof(frag), "%s%s%s%s%s%s%s%s",
+        snprintf(frag, sizeof(frag), "%s%s%s%s%s%s%s%s%s",
                  STR_GRADIENT_FRAG_COMMON_VARIABLES, block,
                  STR_GRADIENT_FRAG_COMMON_FUNCTIONS, functions,
-                 BLEND_SHAPE_GRADIENT_FRAG_HEADER, lumHelper, satHelper, shaderFunc[methodInd]);
+                 BLEND_SHAPE_GRADIENT_FRAG_HEADER, BLEND_SHAPE_SOURCE_OVER, lumHelper, satHelper, shaderFunc[methodInd]);
         program = new GlProgram(STR_GRADIENT_VERT_BODY, frag, block);
     }
     return program;
