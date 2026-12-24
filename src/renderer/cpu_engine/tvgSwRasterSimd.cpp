@@ -637,6 +637,46 @@ bool neonRasterABGRtoARGB(RenderSurface* surface)
     return true;
 }
 
+// Same as INTERPOLATE(). The 16-bit sum may wrap midway, but the result always fits.
+static inline uint8x16_t neonInterpolate(uint8x16_t s, uint8x16_t d, uint8x16_t a)
+{
+    auto lo = vmlsl_u8(vmlal_u8(vshlq_n_u16(vmovl_u8(vget_low_u8(d)), 8), vget_low_u8(s), vget_low_u8(a)), vget_low_u8(d), vget_low_u8(a));
+    auto hi = vmlsl_u8(vmlal_u8(vshlq_n_u16(vmovl_u8(vget_high_u8(d)), 8), vget_high_u8(s), vget_high_u8(a)), vget_high_u8(d), vget_high_u8(a));
+    return vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
+}
+
+void neonRasterInterpolatePixels(uint32_t* dst, const uint32_t* s, const uint32_t* d, uint32_t len, uint8_t a)
+{
+    const auto weight = vdupq_n_u8(a);
+    uint32_t x = 0;
+    for (; len - x >= 4; x += 4) {
+        auto top = vreinterpretq_u8_u32(vld1q_u32(d + x));
+        auto bottom = vreinterpretq_u8_u32(vld1q_u32(s + x));
+        vst1q_u32(dst + x, vreinterpretq_u32_u8(neonInterpolate(bottom, top, weight)));
+    }
+    cRasterInterpolatePixels(dst + x, s + x, d + x, len - x, a);
+}
+
+void neonRasterStretchPixels(uint32_t* dst, const uint32_t* src, uint32_t w, const SwImageScaler::Column* columns, uint32_t len)
+{
+    uint32_t i = 0;
+    for (; len - i >= 4; i += 4) {
+        auto c = columns + i;
+        // Columns are monotonic, so the outer two bound the rest.
+        if (std::max(c[0].x, c[3].x) + 1 >= w) {
+            cRasterStretchPixels(dst + i, src, w, c, 4);
+            continue;
+        }
+        auto pairs = vuzpq_u32(vcombine_u32(vld1_u32(src + c[0].x), vld1_u32(src + c[1].x)),
+                               vcombine_u32(vld1_u32(src + c[2].x), vld1_u32(src + c[3].x)));
+        const uint32_t weights[4] = {c[0].weight, c[1].weight, c[2].weight, c[3].weight};
+        auto weight = vreinterpretq_u8_u32(vmulq_n_u32(vld1q_u32(weights), 0x01010101));
+        auto pixels = neonInterpolate(vreinterpretq_u8_u32(pairs.val[1]), vreinterpretq_u8_u32(pairs.val[0]), weight);
+        vst1q_u32(dst + i, vreinterpretq_u32_u8(pixels));
+    }
+    cRasterStretchPixels(dst + i, src, w, columns + i, len - i);
+}
+
 void neonRasterGaussianFilterRow(uint8_t* dst, const uint8_t* src, int32_t w, int32_t dimension, float iarr)
 {
     auto end = w - 1;
