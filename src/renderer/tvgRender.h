@@ -527,6 +527,7 @@ struct RenderEffectGaussianBlur : RenderEffect
     }
 };
 
+#if defined(THORVG_GL_ENGINE_SUPPORT) || defined(THORVG_WG_ENGINE_SUPPORT)
 struct RenderEffectFeather : RenderEffect
 {
     float outer, inner;
@@ -582,6 +583,7 @@ struct RenderEffectFeather : RenderEffect
         return {0, 0, gw, gh};
     }
 };
+#endif
 
 struct RenderEffectMotionBlur : RenderEffect
 {

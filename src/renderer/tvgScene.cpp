@@ -75,7 +75,10 @@ Result Scene::add(SceneEffect effect, double outer, double inner) noexcept
     if (float(outer) == 0.0f && float(inner) == 0.0f) return Result::Success;
 
 #if defined(THORVG_GL_ENGINE_SUPPORT) || defined(THORVG_WG_ENGINE_SUPPORT)
-    return to<SceneImpl>(this)->add(new RenderEffectFeather(float(outer), float(inner)));
+    auto& effects = to<SceneImpl>(this)->effects;
+    if (!effects) effects = new Array<RenderEffect*>;
+    effects->push(new RenderEffectFeather(float(outer), float(inner)));
+    return Result::Success;
 #else
     return Result::NonSupport;
 #endif
