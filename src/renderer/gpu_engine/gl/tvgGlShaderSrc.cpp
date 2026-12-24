@@ -1274,7 +1274,8 @@ const char* FEATHER_VERTICAL = TVG_COMPOSE_SHADER(
         float cap = 0.0;
         bool spread = widths.x > 0.0 && (coarse || src.a < 1.0);
         vec4 sum = spread ? tint(p, row.r * 255.0, 0.0, cap) : src;
-        int radius = int(ceil(inside && !coarse ? min(3.0, widths.x) : widths.x));
+        // Translucent edges need the same outer search radius on both axes.
+        int radius = spread ? int(ceil(widths.x)) : 0;
         int limit = inside ? max(radius, int(min(255.0, ceil(widths.y + 0.5)))) : radius;
         for (int i = 1; i <= limit; ++i) {
             float cost = float(i * i);
@@ -1289,7 +1290,7 @@ const char* FEATHER_VERTICAL = TVG_COMPOSE_SHADER(
                 best = cost + x * x;
                 delta = vec2((up ? l.b : r.b) > 0.0 ? x : -x, up ? i : -i);
             }
-            if (spread && i <= radius) {
+            if (i <= radius) {
                 peak = max(peak, max(l.a, r.a));
                 sum += tint(u, l.r * 255.0, cost, cap);
                 sum += tint(v, r.r * 255.0, cost, cap);

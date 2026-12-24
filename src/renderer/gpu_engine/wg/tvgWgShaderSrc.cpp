@@ -1016,7 +1016,8 @@ const char* cShaderSrc_Feather = TVG_COMPOSE_SHADER(
         let spread = widths.x > 0.0 && (coarse || src.a < 1.0);
         var sum = src;
         if (spread) { sum = tint(p, row.r * 255.0, 0.0, &cap); }
-        let radius = i32(ceil(select(widths.x, min(3.0, widths.x), inside && !coarse)));
+        // Translucent edges need the same outer search radius on both axes.
+        let radius = select(0, i32(ceil(widths.x)), spread);
         let limit = select(radius, max(radius, i32(min(255.0, ceil(widths.y + 0.5)))), inside);
         for (var i = 1; i <= limit; i++) {
             let cost = f32(i * i);
@@ -1031,7 +1032,7 @@ const char* cShaderSrc_Feather = TVG_COMPOSE_SHADER(
                 best = cost + x * x;
                 delta = vec2f(select(-x, x, select(r.b, l.b, up) > 0.0), f32(select(i, -i, up)));
             }
-            if (spread && i <= radius) {
+            if (i <= radius) {
                 peak = max(peak, max(l.a, r.a));
                 sum += tint(u, l.r * 255.0, cost, &cap);
                 sum += tint(v, r.r * 255.0, cost, &cap);
