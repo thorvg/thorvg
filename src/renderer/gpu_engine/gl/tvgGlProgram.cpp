@@ -37,6 +37,10 @@ static const char* const UNIFORM_NAMES[] = {
     "uDstTexture",
     "uMaskTexture",
     "uTexture",
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    "uCoverageTexture",
+    "uCoverageFloatTexture",
+#endif
 };
 
 static const char* const UNIFORM_BLOCK_NAMES[] = {
@@ -47,6 +51,10 @@ static const char* const UNIFORM_BLOCK_NAMES[] = {
     "BlendRegion",
     "GradientInfo",
     "ColorInfo",
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    "TransformInfo",
+    "CoverageInfo",
+#endif
 };
 
 static_assert(sizeof(UNIFORM_NAMES) / sizeof(UNIFORM_NAMES[0]) == static_cast<uint32_t>(GlShaderUniform::Count), "Missing uniform name");
@@ -155,6 +163,30 @@ void GlProgram::setSampler(GlShaderUniform uniform, int32_t textureUnit)
     binding = textureUnit;
 }
 
+static GlProgram* _shapeProgram(const char* fragSrc, const char* gradientBlock = "", TVG_UNUSED bool blend = false)
+{
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    auto tail = blend ? COVERAGE_BLEND_FRAG_MAIN : COVERAGE_FRAG_MAIN;
+    auto length = strlen(COVERAGE_FRAG_HEADER) + strlen(fragSrc) + strlen(tail) + 1;
+    auto source = tvg::malloc<char>(length);
+    snprintf(source, length, "%s%s%s", COVERAGE_FRAG_HEADER, fragSrc, tail);
+    const char* vertexDefine = "";
+    if (*gradientBlock) vertexDefine = STR_COVERAGE_GRADIENT;
+    else if (fragSrc == IMAGE_FRAG_SHADER) vertexDefine = STR_COVERAGE_IMAGE;
+    else if (!blend) vertexDefine = "#define COVERAGE_BATCH\n";
+
+    auto vertexLength = strlen(COVERAGE_VERT_SHADER) + strlen(vertexDefine) + 1;
+    auto vertex = tvg::malloc<char>(vertexLength);
+    snprintf(vertex, vertexLength, "%s%s", vertexDefine, COVERAGE_VERT_SHADER);
+    auto program = new GlProgram(vertex, source, gradientBlock);
+    tvg::free(vertex);
+    tvg::free(source);
+    return program;
+#else
+    return new GlProgram(*gradientBlock ? STR_GRADIENT_VERT_BODY : COLOR_VERT_SHADER, fragSrc, gradientBlock);
+#endif
+}
+
 void GlPrograms::init()
 {
     if (!mPrograms.empty()) return;
@@ -165,14 +197,17 @@ void GlPrograms::init()
         snprintf(frag, sizeof(frag), "%s%s%s%s%s",
                  STR_GRADIENT_FRAG_COMMON_VARIABLES, block,
                  STR_GRADIENT_FRAG_COMMON_FUNCTIONS, functions, STR_GRADIENT_MAIN);
-        mPrograms.push(new GlProgram(STR_GRADIENT_VERT_BODY, frag, block));
+        mPrograms.push(_shapeProgram(frag, block));
     };
 
-    mPrograms.push(new GlProgram(COLOR_VERT_SHADER, COLOR_FRAG_SHADER));
+    mPrograms.push(_shapeProgram(COLOR_FRAG_SHADER));
     gradient(STR_LINEAR_GRADIENT_BLOCK, STR_LINEAR_GRADIENT_FUNCTIONS);
     gradient(STR_RADIAL_GRADIENT_BLOCK, STR_RADIAL_GRADIENT_FUNCTIONS);
     gradient(STR_CONIC_GRADIENT_BLOCK, STR_CONIC_GRADIENT_FUNCTIONS);
     mPrograms.push(new GlProgram(IMAGE_VERT_SHADER, IMAGE_FRAG_SHADER));
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    mPrograms.push(_shapeProgram(IMAGE_FRAG_SHADER));
+#endif
 
     // Mask programs follow MaskMethod, starting at Alpha.
     const char* masks[] = {
@@ -254,7 +289,7 @@ GlProgram* GlPrograms::blend(BlendMethod method, GlBlendSource source)
         program = new GlProgram(BLIT_VERT_SHADER, frag);
     } else if (source == GlBlendSource::Solid) {
         snprintf(frag, sizeof(frag), "%s%s%s%s", BLEND_SHAPE_SOLID_FRAG_HEADER, lumHelper, satHelper, shaderFunc[methodInd]);
-        program = new GlProgram(COLOR_VERT_SHADER, frag);
+        program = _shapeProgram(frag, "", true);
     } else {
         const char* block;
         const char* functions;
@@ -277,7 +312,7 @@ GlProgram* GlPrograms::blend(BlendMethod method, GlBlendSource source)
                  STR_GRADIENT_FRAG_COMMON_VARIABLES, block,
                  STR_GRADIENT_FRAG_COMMON_FUNCTIONS, functions,
                  BLEND_SHAPE_GRADIENT_FRAG_HEADER, lumHelper, satHelper, shaderFunc[methodInd]);
-        program = new GlProgram(STR_GRADIENT_VERT_BODY, frag, block);
+        program = _shapeProgram(frag, block, true);
     }
     return program;
 }
