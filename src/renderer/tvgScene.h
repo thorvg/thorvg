@@ -257,7 +257,7 @@ struct SceneImpl : Scene
             auto cdup = paint->duplicate();
             PAINT(cdup)->parent = scene;
             cdup->ref();
-            dup->paints.push_back(cdup);
+            dup->enlist(cdup, dup->paints.end());
         }
 
         if (effects) {
@@ -304,6 +304,12 @@ struct SceneImpl : Scene
         return scene;
     }
 
+    void enlist(Paint* paint, list<Paint*>::iterator at)
+    {
+        PAINT(paint)->position = paints.insert(at, paint);
+        PAINT(paint)->scene = this;
+    }
+
     Result clearPaints()
     {
         if (paints.empty()) return Result::Success;
@@ -317,6 +323,7 @@ struct SceneImpl : Scene
             auto paint = PAINT((*itr));
             //when the paint is destroyed damage will be triggered
             if (paint->refCnt > 1 && partialDmg) paint->damage();
+            paint->scene = nullptr;
             paint->unref();
             paints.erase(itr++);
         }
@@ -328,14 +335,13 @@ struct SceneImpl : Scene
 
     Result remove(Paint* paint)
     {
-        if (PAINT(paint)->parent != this) return Result::InsufficientCondition;
         // A clipper or a mask shares its host's parent, but isn't one of the paints
-        auto itr = find(paints.begin(), paints.end(), paint);
-        if (itr == paints.end()) return Result::InsufficientCondition;
+        if (PAINT(paint)->parent != this || PAINT(paint)->scene != this) return Result::InsufficientCondition;
+        paints.erase(PAINT(paint)->position);
+        PAINT(paint)->scene = nullptr;
         //when the paint is destroyed damage will be triggered
         if (PAINT(paint)->refCnt > 1) PAINT(paint)->damage();
         PAINT(paint)->unref();
-        paints.erase(itr);
         return Result::Success;
     }
 
@@ -352,9 +358,8 @@ struct SceneImpl : Scene
         // Find the position first, so a failed insert leaves the target untouched
         auto itr = paints.end();
         if (at) {
-            // OPTIMIZE: Remove searching?
-            itr = find(paints.begin(), paints.end(), at);
-            if (itr == paints.end()) return Result::InvalidArguments;
+            if (PAINT(at)->scene != this) return Result::InvalidArguments;
+            itr = PAINT(at)->position;
         }
 
         target->ref();
@@ -362,7 +367,7 @@ struct SceneImpl : Scene
         //Relocated the paint to the current scene space
         timpl->mark(RenderUpdateFlag::Transform);
 
-        paints.insert(itr, target);
+        enlist(target, itr);
         timpl->attachTo(this);
         return Result::Success;
     }
