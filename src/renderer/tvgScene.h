@@ -350,7 +350,7 @@ struct SceneImpl : Scene
         auto itr = paints.end();
         if (at) {
             // OPTIMIZE: Remove searching?
-            itr = find_if(paints.begin(), paints.end(), [&at](const Paint* paint) { return at == paint; });
+            itr = find(paints.begin(), paints.end(), at);
             if (itr == paints.end()) return Result::InvalidArguments;
         }
 
