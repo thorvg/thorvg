@@ -292,6 +292,102 @@ TEST_CASE("SVG Asset Resolver", "[tvgPicture]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
+#ifdef THORVG_TTF_LOADER_SUPPORT
+
+TEST_CASE("Load SVG Text White Space", "[tvgPicture]")
+{
+    static const char* svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">"
+                             "<text x=\"0\" y=\"10\">  foo <tspan fill=\"red\">bar</tspan>  baz  </text>"
+                             "<text x=\"0\" y=\"20\">a<tspan dy=\"-5\">b  </tspan>  c</text>"
+                             "<text x=\"0\" y=\"30\">x <tspan fill=\"red\"> y </tspan></text>"
+                             "<text x=\"0\" y=\"40\" xml:space=\"preserve\">p <tspan fill=\"red\"> q</tspan></text>"
+                             "<text x=\"0\" y=\"50\"><tspan fill=\"red\">r </tspan>\n</text>"
+                             "<text x=\"0\" y=\"60\">s <tspan fill=\"red\"> </tspan></text>"
+                             "<text x=\"0\" y=\"70\"><tspan fill=\"red\">t</tspan> </text>"
+                             "</svg>";
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        REQUIRE(Text::load(TEST_DIR "/PublicSans-Regular.ttf") == Result::Success);
+
+        auto picture = Picture::gen();
+        REQUIRE(picture);
+        REQUIRE(picture->load(svg, strlen(svg), "svg") == Result::Success);
+
+        string runs;
+        auto f = [](const tvg::Paint* paint, void* data) -> bool {
+            if (paint->type() == Type::Text) {
+                auto runs = static_cast<string*>(data);
+                *runs += '[';
+                *runs += static_cast<const Text*>(paint)->text();
+                *runs += ']';
+            }
+            return true;
+        };
+        auto accessor = unique_ptr<Accessor>(Accessor::gen());
+        REQUIRE(accessor->set(picture, f, &runs) == Result::Success);
+
+        // white space collapses across runs; only the element's own ends are trimmed,
+        // and white-space-only runs after its last run with content stay empty
+        REQUIRE(runs == "[foo ][bar][ baz][a][b ][c][x ][y][p ][ q][r][][s][][t][]");
+
+        Paint::rel(picture);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("Load SVG Text Spacing with a Trailing Space", "[tvgPicture]")
+{
+    // each pair draws the same glyphs at the same place, with and without a run boundary after a space
+    static const char* svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"400\">"
+                             "<text x=\"20\" y=\"60\" font-family=\"PublicSans-Regular\" font-size=\"48\" letter-spacing=\"16\">iW</text>"
+                             "<text x=\"20\" y=\"60\" font-family=\"PublicSans-Regular\" font-size=\"48\" letter-spacing=\"16\">iW <tspan x=\"210\">X</tspan></text>"
+                             "<text x=\"20\" y=\"60\" font-family=\"PublicSans-Regular\" font-size=\"48\" word-spacing=\"24\">i W</text>"
+                             "<text x=\"20\" y=\"60\" font-family=\"PublicSans-Regular\" font-size=\"48\" word-spacing=\"24\">i W <tspan x=\"210\">X</tspan></text>"
+                             "<text x=\"20\" y=\"60\" font-family=\"PublicSans-Regular\" font-size=\"48\" letter-spacing=\"16\" word-spacing=\"24\">iW X</text>"
+                             "<text x=\"20\" y=\"60\" font-family=\"PublicSans-Regular\" font-size=\"48\" letter-spacing=\"16\" word-spacing=\"24\">iW <tspan fill=\"red\">X</tspan></text>"
+                             "</svg>";
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        REQUIRE(Text::load(TEST_DIR "/PublicSans-Regular.ttf") == Result::Success);
+
+        auto picture = Picture::gen();
+        REQUIRE(picture);
+        REQUIRE(picture->load(svg, strlen(svg), "svg") == Result::Success);
+
+        // the right edge of the last glyph of every run
+        struct Edges
+        {
+            float x[9] = {};
+            int cnt = 0;
+        } edges;
+        auto f = [](const tvg::Paint* paint, void* data) -> bool {
+            if (paint->type() == Type::Text) {
+                auto edges = static_cast<Edges*>(data);
+                float x, w;
+                if (edges->cnt < 9 && const_cast<tvg::Paint*>(paint)->bounds(&x, nullptr, &w, nullptr) == Result::Success) edges->x[edges->cnt] = x + w;
+                ++edges->cnt;
+            }
+            return true;
+        };
+        auto accessor = unique_ptr<Accessor>(Accessor::gen());
+        REQUIRE(accessor->set(picture, f, &edges) == Result::Success);
+
+        // [iW], [iW ][X], [i W], [i W ][X], [iW X], [iW ][X]
+        REQUIRE(edges.cnt == 9);
+        REQUIRE(edges.x[0] > 20.0f);
+        REQUIRE(edges.x[1] == Approx(edges.x[0]).margin(0.1f));
+        REQUIRE(edges.x[4] == Approx(edges.x[3]).margin(0.1f));
+        REQUIRE(edges.x[8] == Approx(edges.x[6]).margin(0.1f));
+
+        Paint::rel(picture);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+#endif
+
 #endif
 
 #ifdef THORVG_PNG_LOADER_SUPPORT
