@@ -35,6 +35,8 @@ bool cRasterTranslucentRle(SwSurface*, const SwRle*, const RenderRegion&, const 
 bool cRasterTranslucentRect(SwSurface*, const RenderRegion&, const RenderColor&);
 bool cRasterABGRtoARGB(RenderSurface*);
 void cRasterGaussianFilterRow(uint8_t*, const uint8_t*, int32_t, int32_t, float);
+void cRasterInterpolatePixels(uint32_t*, const uint32_t*, const uint32_t*, uint32_t, uint8_t);
+void cRasterStretchPixels(uint32_t*, const uint32_t*, uint32_t, const SwImageScaler::Column*, uint32_t);
 
 #if defined(THORVG_AVX_SUPPORT) || defined(THORVG_NEON_SUPPORT)
     extern uint32_t (*rasterDownScaler)(const uint32_t*, uint32_t, uint32_t, uint32_t, uint32_t);
@@ -47,6 +49,8 @@ void cRasterGaussianFilterRow(uint8_t*, const uint8_t*, int32_t, int32_t, float)
     extern bool (*rasterTranslucentRect)(SwSurface*, const RenderRegion&, const RenderColor&);
     extern bool (*rasterABGRtoARGB)(RenderSurface*);
     extern void (*rasterGaussianFilterRow)(uint8_t*, const uint8_t*, int32_t, int32_t, float);
+    extern void (*rasterInterpolatePixels)(uint32_t*, const uint32_t*, const uint32_t*, uint32_t, uint8_t);
+    extern void (*rasterStretchPixels)(uint32_t*, const uint32_t*, uint32_t, const SwImageScaler::Column*, uint32_t);
     extern void (*rasterGaussianXYFlipBlock)(const uint32_t*, uint32_t*, int32_t);
 #else
     // Resolve scalar calls directly when SIMD dispatch is not built.
@@ -60,6 +64,8 @@ void cRasterGaussianFilterRow(uint8_t*, const uint8_t*, int32_t, int32_t, float)
     #define rasterTranslucentRect cRasterTranslucentRect
     #define rasterABGRtoARGB cRasterABGRtoARGB
     #define rasterGaussianFilterRow cRasterGaussianFilterRow
+    #define rasterInterpolatePixels cRasterInterpolatePixels
+    #define rasterStretchPixels cRasterStretchPixels
 #endif
 
 #endif // _TVG_SW_RASTER_CORE_H_
