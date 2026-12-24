@@ -36,6 +36,16 @@ enum class GpuOptimizeResult : uint8_t
     SkipFill
 };
 
+struct GpuEllipse
+{
+    Point center, u, v;
+    BBox bbox;
+    uint32_t count;
+
+    bool prepare(const RenderShape& rshape, const Matrix& matrix);
+    void tessellate(void* vertices, uint32_t* indices) const;
+};
+
 bool gpuSmallShape(const RenderShape& shape);
 GpuOptimizeResult gpuOptimize(const RenderShape& shape, const Matrix& matrix, RenderPath& fill, RenderPath& stroke);
 RenderRegion gpuTransformBounds(const RenderRegion& bounds, const Matrix& matrix);

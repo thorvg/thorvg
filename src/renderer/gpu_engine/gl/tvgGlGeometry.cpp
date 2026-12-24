@@ -109,7 +109,7 @@ void GlShape::run(TVG_UNUSED unsigned tid)
 {
     // A newly enabled stroke needs a local path even if the transform and fill are cached.
     auto width = rshape->strokeWidth();
-    auto updatePath = geometryFlags & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform);
+    auto updatePath = (geometryFlags & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform)) || (rshape->path.ellipse && tvg::zero(width));
     if (updatePath || (geometry.optStrokePath.empty() && std::isfinite(width) && !tvg::zero(width))) {
         valid.fill = geometry.tesselateShape(*rshape, multiplier);
     }
@@ -128,6 +128,20 @@ bool GlGeometry::tesselateShape(const RenderShape& rshape, float& multiplier)
     fillWorld = true;
     convex = false;
     multiplier = 1.0f;
+
+    GpuEllipse ellipse;
+    if (ellipse.prepare(rshape, matrix)) {
+        fill.vertex.count = ellipse.count;
+        fill.vertex.reserve(fill.vertex.count);
+        fill.index.count = (ellipse.count - 2) * 3;
+        fill.index.reserve(fill.index.count);
+        ellipse.tessellate(fill.vertex.data, fill.index.data);
+        fillRule = rshape.rule;
+        fillBBox = GpuFill{ellipse.bbox}.bounds();
+        convex = true;
+        optStrokePath.clear();
+        return true;
+    }
 
     auto& optPath = RenderPath::scratch();
     auto optimized = gpuOptimize(rshape, matrix, optPath, optStrokePath);

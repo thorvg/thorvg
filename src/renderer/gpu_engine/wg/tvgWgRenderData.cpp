@@ -145,13 +145,28 @@ void WgShape::run(TVG_UNUSED unsigned tid)
     shape.setting.opacityMultiplier = 1.0f;
     stroke.setting.opacityMultiplier = 1.0f;
 
+    GpuEllipse ellipse;
+    if (ellipse.prepare(*rshape, transform)) {
+        auto& mesh = shape.mesh;
+        mesh.vbuffer.count = ellipse.count;
+        mesh.vbuffer.reserve(ellipse.count);
+        mesh.ibuffer.count = (ellipse.count - 2) * 3;
+        mesh.ibuffer.reserve(mesh.ibuffer.count);
+        ellipse.tessellate(mesh.vbuffer.data, mesh.ibuffer.data);
+        shape.bbox = bbox = ellipse.bbox;
+        bboxMesh.bbox(bbox.min, bbox.max);
+        convex = true;
+        updateOpacity();
+        return;
+    }
+
     // optimize path
     auto& optPath = RenderPath::scratch();
     RenderPath optStrokePath;
     auto optimized = gpuOptimize(*rshape, transform, optPath, optStrokePath);
     auto strokeWidth = rshape->strokeWidth();
 
-    auto updatePath = geometryFlags & (RenderUpdateFlag::Transform | RenderUpdateFlag::Path);
+    auto updatePath = (geometryFlags & (RenderUpdateFlag::Transform | RenderUpdateFlag::Path)) || (rshape->path.ellipse && (geometryFlags & RenderUpdateFlag::Stroke));
 
     // update fill shapes
     if (updatePath || (geometryFlags & (RenderUpdateFlag::Color | RenderUpdateFlag::Gradient))) {
