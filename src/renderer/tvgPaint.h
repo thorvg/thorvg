@@ -45,6 +45,8 @@ struct Paint::Impl
 {
     Paint* paint = nullptr;
     Paint* parent = nullptr;
+    Paint* scene = nullptr;  // the scene listing this paint, unlike parent it is null for a clipper or mask
+    list<Paint*>::iterator position;
     Mask* maskData = nullptr;
     Shape* clipper = nullptr;
     RenderMethod* renderer = nullptr;
