@@ -88,6 +88,17 @@ uint32_t GlStageBuffer::push(void* data, uint32_t size, bool alignGpuOffset)
     return push(mStageBuffer, data, size);
 }
 
+void GlStageBuffer::project(size_t offset, uint32_t count, const Matrix& m)
+{
+    auto dst = mStageBuffer.data + offset;
+    for (uint32_t i = 0; i < count; ++i, dst += sizeof(Point)) {
+        Point p;
+        memcpy(&p, dst, sizeof(p));
+        p = {p.y * m.e12 + p.x * m.e11 + m.e13, p.y * m.e22 + p.x * m.e21 + m.e23};
+        memcpy(dst, &p, sizeof(p));
+    }
+}
+
 bool GlStageBuffer::flushToGPU(GlStateCache& state)
 {
     if ((mStageBuffer.empty() && mAuxBuffer.empty()) || mIndexBuffer.empty()) {

@@ -24,12 +24,19 @@
 
 static inline bool eligible(const WgShape* rdata, BlendMethod blendMethod)
 {
-    if (blendMethod != BlendMethod::Normal) return false;
-    if (!rdata->shape.setting.valid || rdata->shape.setting.fillType != WgRenderSettingsType::Solid) return false;
-    if (!rdata->convex || rdata->viewport.invalid() || !rdata->clips.empty()) return false;
-    if (rdata->shape.mesh.vbuffer.empty() || rdata->shape.mesh.ibuffer.empty()) return false;
-    if (rdata->stroke.setting.valid && !rdata->stroke.mesh.ibuffer.empty()) return false;
-    return true;
+    if (blendMethod != BlendMethod::Normal || rdata->viewport.invalid() || !rdata->clips.empty()) return false;
+    auto fill = rdata->hasFill();
+    if (fill && (!rdata->convex || rdata->shape.setting.fillType != WgRenderSettingsType::Solid)) return false;
+    if (!rdata->hasStroke()) return fill;
+
+    const auto& stroke = rdata->stroke;
+    if (stroke.setting.fillType != WgRenderSettingsType::Solid || stroke.solid.packedColor().a != 255) return false;
+
+    // On large meshes, projection and per-vertex colors can cost more than a separate draw.
+    if (stroke.mesh.vbuffer.count > 128) return false;
+
+    const auto& m = rdata->transform;
+    return m.e31 == 0.0f && m.e32 == 0.0f && m.e33 == 1.0f;
 }
 
 static inline bool eligible(const WgImage* rdata, BlendMethod blendMethod)

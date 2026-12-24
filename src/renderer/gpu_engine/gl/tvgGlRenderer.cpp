@@ -255,8 +255,20 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
     auto viewRegion = viewportRegion(vp, bbox);
     auto stencilMode = shape.geometry.stencilMode(flag);
 
-    if (!stroke && _nativeBlend(mBlendMethod) && stencilMode == GlStencilMode::None && shape.clips.empty()) {
-        mSolidBatch.draw(*this, shape, c, depth, viewRegion, viewportRegion(vp, viewBounds));
+    auto a = MULTIPLY(c.a, shape.opacity);
+    if (flag & RenderUpdateFlag::Stroke) {
+        auto strokeWidth = shape.geometry.strokeRenderWidth;
+        if (strokeWidth < MIN_GL_STROKE_WIDTH) {
+            auto alpha = strokeWidth / MIN_GL_STROKE_WIDTH;
+            a = MULTIPLY(a, static_cast<uint8_t>(alpha * 255));
+        }
+    }
+    RenderColor color = {c.r, c.g, c.b, a};
+
+    auto opaqueStroke = stroke && !blendShape && a == 255;
+    auto batch = stroke ? opaqueStroke : _nativeBlend(mBlendMethod) && stencilMode == GlStencilMode::None;
+    if (batch && shape.clips.empty()) {
+        mSolidBatch.draw(*this, shape, color, flag, depth, viewRegion, viewportRegion(vp, viewBounds));
         return;
     }
 
@@ -269,19 +281,9 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
     task->setViewMatrix(viewMatrix);
     task->setDrawDepth(depth);
 
-    auto a = MULTIPLY(c.a, shape.opacity);
-    if (flag & RenderUpdateFlag::Stroke) {
-        auto strokeWidth = shape.geometry.strokeRenderWidth;
-        if (strokeWidth < MIN_GL_STROKE_WIDTH) {
-            auto alpha = strokeWidth / MIN_GL_STROKE_WIDTH;
-            a = MULTIPLY(a, static_cast<uint8_t>(alpha * 255));
-        }
-    }
-    RenderColor color = {c.r, c.g, c.b, a};
-
     // A copied destination can be overwritten repeatedly. Native blending
     // must keep stencil coverage even for opaque, overlapping strokes.
-    if (stroke && (dstCopyFbo || (!blendShape && a == 255))) {
+    if (opaqueStroke || (stroke && dstCopyFbo)) {
         stencilMode = GlStencilMode::None;
     }
 

@@ -116,6 +116,8 @@ struct WgShape : WgPaint, Task
     bool strokeFirst;
     bool strokeOverlapFree;
 
+    bool hasFill() const { return shape.setting.valid && !shape.mesh.ibuffer.empty(); }
+    bool hasStroke() const { return stroke.setting.valid && !stroke.mesh.ibuffer.empty(); }
     void expand(const BBox& bb);
     void update(const Matrix& transform, const RenderRegion& vport, ColorSpace cs, uint8_t opacity);
     void updateOpacity();
@@ -166,6 +168,7 @@ struct WgSolidBatchRange : WgGeometryRange
 {
     size_t colorOffset{};
     RenderRegion viewport;
+    uint32_t viewMatIdx = UINT32_MAX;
 };
 
 struct WgImageBatchRange : WgGeometryRange
@@ -217,14 +220,13 @@ struct WgStageBufferGeometry
 {
     Array<uint8_t> vbuffer;
     Array<uint8_t> ibuffer;
-    void appendBatch(const Array<WgShape*>& renderShapes, WgGeometryRange& range, bool cover);
+    bool appendBatch(const Array<WgShape*>& renderShapes, WgGeometryRange& range, bool cover, WgStageBufferSolidColor* colors = nullptr, const Matrix& view = tvg::identity());
 
     WGPUBuffer vbuffer_gpu{};
     WGPUBuffer ibuffer_gpu{};
 
     void append(WgMesh* meshData);
     void append(WgImage* renderPicture);
-    void appendSolidBatch(const Array<WgShape*>& renderShapes, WgStageBufferSolidColor& colors, WgSolidBatchRange& range);
     void appendImageBatch(const Array<WgImage*>& renderImages, WgImageBatchRange& range);
     void appendStencilBatch(const Array<WgShape*>& renderShapes, WgStencilBatchRange& range);
     void initialize(WgContext& context){};

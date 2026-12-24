@@ -22,20 +22,13 @@
 
 #include "tvgGlRenderer.h"
 
-void GlSolidBatch::draw(GlRenderer& renderer, GlShape& shape, const RenderColor& color, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds)
+void GlSolidBatch::draw(GlRenderer& renderer, GlShape& shape, const RenderColor& color, RenderUpdateFlag flag, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds)
 {
-    auto buffer = &shape.geometry.fill;
-    auto vertexCount = buffer->vertex.count;
-    auto indexCount = buffer->index.count;
-    if (vertexCount == 0 || indexCount == 0) return;
-
-    auto batchColor = color;
-    batchColor.a = MULTIPLY(color.a, shape.opacity);
     DrawData data = {
         &shape.geometry,
         renderer.mPrograms[GlPrograms::Color],
-        RenderUpdateFlag::Color,
-        batchColor,
+        flag,
+        color,
         0,
         0,
     };
@@ -58,7 +51,7 @@ void GlSolidBatch::draw(GlRenderer& renderer, GlImage& image, int32_t depth, con
 void GlSolidBatch::draw(GlRenderer& renderer, const DrawData& data, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds)
 {
     auto pass = renderer.currentPass();
-    auto buffer = &data.geometry->fill;
+    auto buffer = data.buffer();
     auto vertexCount = (data.flag == RenderUpdateFlag::Image) ? buffer->vertex.count / 2 : buffer->vertex.count;
     auto indexCount = buffer->index.count;
 
@@ -87,7 +80,9 @@ bool GlSolidBatch::appendable(const GlRenderPass* pass, const DrawData& data, co
 void GlSolidBatch::emit(GlRenderer& renderer, GlRenderPass* pass, const DrawData& data, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds, uint32_t vertexCount, uint32_t indexCount)
 {
     auto drawTask = new GlRenderTask(data.program, renderer.mBlendMethod);
-    drawTask->setViewMatrix(pass->getViewMatrix());
+    hasStroke = data.flag == RenderUpdateFlag::Stroke;
+    const auto& view = pass->getViewMatrix();
+    drawTask->setViewMatrix(hasStroke ? view * data.geometry->matrix : view);
     drawTask->setDrawDepth(depth);
 
     data.geometry->draw(drawTask, &renderer.mGpuBuffer, data.flag);
@@ -113,8 +108,20 @@ void GlSolidBatch::emit(GlRenderer& renderer, GlRenderPass* pass, const DrawData
 
 void GlSolidBatch::appendGeometry(GlRenderer& renderer, const DrawData& data)
 {
-    auto buffer = &data.geometry->fill;
-    renderer.mGpuBuffer.push(buffer->vertex.data, buffer->vertex.count * sizeof(Point));
+    auto buffer = data.buffer();
+    auto offset = renderer.mGpuBuffer.push(buffer->vertex.data, buffer->vertex.count * sizeof(Point));
+
+    // Fills are in world space and strokes are local. Project only batches containing strokes.
+    auto stroke = data.flag == RenderUpdateFlag::Stroke;
+    hasStroke |= stroke;
+    if (hasStroke) {
+        if (task->useViewMatrix) {
+            renderer.mGpuBuffer.project(task->vertexLayout[0].offset, vertexCount, task->viewMatrix);
+            task->useViewMatrix = false;
+        }
+        const auto& view = renderer.currentPass()->getViewMatrix();
+        renderer.mGpuBuffer.project(offset, buffer->vertex.count, stroke ? view * data.geometry->matrix : view);
+    }
 
     uint32_t* indices = nullptr;
     renderer.mGpuBuffer.reserveIndex(buffer->index.count * sizeof(uint32_t), reinterpret_cast<void**>(&indices));
@@ -139,7 +146,7 @@ void GlSolidBatch::append(GlRenderer& renderer, const DrawData& data, int32_t de
 {
     appendGeometry(renderer, data);
 
-    if (data.flag == RenderUpdateFlag::Color) {
+    if (data.flag != RenderUpdateFlag::Image) {
         tvg::RGBA* colors = nullptr;
         renderer.mGpuBuffer.reserveAux(vertexCount * sizeof(tvg::RGBA), reinterpret_cast<void**>(&colors));
         buildColors(colors, vertexCount, data.color);

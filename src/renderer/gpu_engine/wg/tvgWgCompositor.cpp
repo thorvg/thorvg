@@ -365,6 +365,11 @@ void WgCompositor::requestFill(WgShape* shape)
     requestPaint(fill.setting, fill.solid);
 }
 
+static Matrix _viewMatrix(uint32_t width, uint32_t height)
+{
+    return {2.0f / width, 0.0f, -1.0f, 0.0f, -2.0f / height, 1.0f, 0.0f, 0.0f, 1.0f};
+}
+
 void WgCompositor::requestStroke(WgShape* shape)
 {
     auto& stroke = shape->stroke;
@@ -372,8 +377,7 @@ void WgCompositor::requestStroke(WgShape* shape)
     stageBufferGeometry.append(&stroke.bboxMesh);
     if (stroke.mesh.vbuffer.empty()) return;
 
-    Matrix viewMatrix{2.0f / width, 0.0f, -1.0f, 0.0f, -2.0f / height, 1.0f, 0.0f, 0.0f, 1.0f};
-    WgShaderTypeMat4x4fBlock strokeViewMat{{viewMatrix * shape->transform}, {}};
+    WgShaderTypeMat4x4fBlock strokeViewMat{{_viewMatrix(width, height) * shape->transform}, {}};
     // Test the clip depth during the stroke color draw.
     strokeViewMat.matrix.mat[14] = 128.0f / 255.0f;
     shape->strokeViewMatIdx = stageBufferViewMat.append(strokeViewMat);
@@ -402,7 +406,10 @@ void WgCompositor::requestImage(WgImage* image)
 
 void WgCompositor::requestSolidBatch(const Array<WgShape*>& renderShapes, WgSolidBatchRange& range)
 {
-    stageBufferGeometry.appendSolidBatch(renderShapes, stageBufferSolidColor, range);
+    range.colorOffset = stageBufferSolidColor.vbuffer.count * sizeof(RenderColor);
+    if (stageBufferGeometry.appendBatch(renderShapes, range, false, &stageBufferSolidColor, _viewMatrix(width, height))) {
+        range.viewMatIdx = stageBufferViewMat.append({});
+    }
     range.viewport = renderShapes[0]->viewport;
 }
 
@@ -481,7 +488,8 @@ void WgCompositor::renderSolidBatch(const WgSolidBatchRange& range)
 
     setScissorRegion(range.viewport);
     wgpuRenderPassEncoderSetStencilReference(renderPassEncoder, 0);
-    wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, bindGroupViewMat, 0, nullptr);
+    auto view = range.viewMatIdx == UINT32_MAX ? bindGroupViewMat : stageBufferViewMat[range.viewMatIdx];
+    wgpuRenderPassEncoderSetBindGroup(renderPassEncoder, 0, view, 0, nullptr);
     wgpuRenderPassEncoderSetPipeline(renderPassEncoder, pipelines.solidBatch);
     wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 1, stageBufferGeometry.vbuffer_gpu, range.vertexOffset, vertexSize);
     wgpuRenderPassEncoderSetVertexBuffer(renderPassEncoder, 2, stageBufferSolidColor.vbuffer_gpu, range.colorOffset, colorSize);

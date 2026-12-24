@@ -422,30 +422,34 @@ void WgStageBufferGeometry::append(WgImage* renderPicture)
     append(&renderPicture->mesh);
 }
 
-void WgStageBufferGeometry::appendSolidBatch(const Array<WgShape*>& renderShapes, WgStageBufferSolidColor& colors, WgSolidBatchRange& range)
-{
-    appendBatch(renderShapes, range, false);
-    if (colors.vbuffer.reserved < colors.vbuffer.count + range.vertexCount)
-        colors.vbuffer.grow(std::max(range.vertexCount, colors.vbuffer.reserved));
-    range.colorOffset = colors.vbuffer.count * sizeof(RenderColor);
-
-    for (auto& shape : renderShapes) {
-        const auto& mesh = shape->shape.mesh;
-        colors.appendRepeated(shape->shape.solid.packedColor(), mesh.vbuffer.count);
-    }
-}
-
-void WgStageBufferGeometry::appendBatch(const Array<WgShape*>& renderShapes, WgGeometryRange& range, bool cover)
+bool WgStageBufferGeometry::appendBatch(const Array<WgShape*>& renderShapes, WgGeometryRange& range, bool cover, WgStageBufferSolidColor* colors, const Matrix& view)
 {
     assert(renderShapes.count > 1);
 
+    auto eachMesh = [&](auto visit) {
+        for (auto p : renderShapes) {
+            if (!colors) {
+                visit(cover ? p->bboxMesh : p->shape.mesh, nullptr, nullptr);
+                continue;
+            }
+            auto stroke = p->hasStroke();
+            if (stroke && p->strokeFirst) visit(p->stroke.mesh, &p->stroke.solid, &p->transform);
+            if (p->hasFill()) visit(p->shape.mesh, &p->shape.solid, nullptr);
+            if (stroke && !p->strokeFirst) visit(p->stroke.mesh, &p->stroke.solid, &p->transform);
+        }
+    };
+
     uint32_t vertexCount = 0;
     uint32_t indexCount = 0;
-    for (auto& p : renderShapes) {
-        const auto& mesh = cover ? p->bboxMesh : p->shape.mesh;
+    auto project = false;
+    eachMesh([&](const WgMesh& mesh, const WgSolidFill*, const Matrix* transform) {
         vertexCount += mesh.vbuffer.count;
         indexCount += mesh.ibuffer.count;
-    }
+        if (transform) project = true;
+    });
+
+    if (colors && colors->vbuffer.reserved < colors->vbuffer.count + vertexCount)
+        colors->vbuffer.grow(std::max(vertexCount, colors->vbuffer.reserved));
 
     const uint32_t vertexBytes = vertexCount * sizeof(Point);
     const uint32_t indexBytes = indexCount * sizeof(uint32_t);
@@ -463,11 +467,21 @@ void WgStageBufferGeometry::appendBatch(const Array<WgShape*>& renderShapes, WgG
     uint32_t baseVertex = 0;
     auto vertexDst = vbuffer.data + vbuffer.count;
     auto indexDst = ibuffer.data + ibuffer.count;
-    for (auto& p : renderShapes) {
-        const auto& mesh = cover ? p->bboxMesh : p->shape.mesh;
-        const uint32_t meshVertexBytes = mesh.vbuffer.count * sizeof(Point);
-        memcpy(vertexDst, mesh.vbuffer.data, meshVertexBytes);
-        vertexDst += meshVertexBytes;
+    eachMesh([&](const WgMesh& mesh, const WgSolidFill* solid, const Matrix* transform) {
+        if (solid) colors->appendRepeated(solid->packedColor(), mesh.vbuffer.count);
+        if (project) {
+            // Fold the local stroke transform into the view, preserving the shader's operation order.
+            auto m = transform ? view * *transform : view;
+            for (auto p : mesh.vbuffer) {
+                Point pos{p.y * m.e12 + (p.x * m.e11 + m.e13), p.y * m.e22 + (p.x * m.e21 + m.e23)};
+                memcpy(vertexDst, &pos, sizeof(pos));
+                vertexDst += sizeof(pos);
+            }
+        } else {
+            auto size = mesh.vbuffer.count * sizeof(Point);
+            memcpy(vertexDst, mesh.vbuffer.data, size);
+            vertexDst += size;
+        }
 
         for (uint32_t i = 0; i < mesh.ibuffer.count; ++i) {
             const auto index = mesh.ibuffer[i] + baseVertex;
@@ -476,9 +490,10 @@ void WgStageBufferGeometry::appendBatch(const Array<WgShape*>& renderShapes, WgG
         }
 
         baseVertex += mesh.vbuffer.count;
-    }
+    });
     vbuffer.count += vertexBytes;
     ibuffer.count += indexBytes;
+    return project;
 }
 
 void WgStageBufferGeometry::appendStencilBatch(const Array<WgShape*>& renderShapes, WgStencilBatchRange& range)

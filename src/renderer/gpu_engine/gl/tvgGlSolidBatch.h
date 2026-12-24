@@ -32,7 +32,7 @@ struct GlRenderer;
 struct GlSolidBatch
 {
     void clear() { *this = {}; }
-    void draw(GlRenderer& renderer, GlShape& sdata, const RenderColor& color, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds);
+    void draw(GlRenderer& renderer, GlShape& shape, const RenderColor& color, RenderUpdateFlag flag, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds);
     void draw(GlRenderer& renderer, GlImage& image, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds);
 
     struct DrawData
@@ -43,6 +43,8 @@ struct GlSolidBatch
         RenderColor color;
         GLuint texId;
         uint8_t opacity;
+
+        const GlGeometryBuffer* buffer() const { return flag == RenderUpdateFlag::Stroke ? &geometry->stroke : &geometry->fill; }
     };
 
     void draw(GlRenderer& renderer, const DrawData& data, int32_t depth, const RenderRegion& viewRegion, const RenderRegion& viewBounds);
@@ -60,6 +62,7 @@ struct GlSolidBatch
     RenderColor color = {};
     uint32_t vertexCount = 0;
     GLuint texId = 0;
+    bool hasStroke = false;
 };
 
 #endif /* _TVG_GL_SOLID_BATCH_H_ */
