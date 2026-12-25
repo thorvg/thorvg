@@ -72,6 +72,7 @@ struct Loader
     // Use either hashkey(data) or hashpath(path)
     uintptr_t hashkey = 0;
     char* hashpath = nullptr;
+    Loader* chain = nullptr;  // next in the hashkey bucket
 
     FileType type;               // current loader file type
     atomic<uint16_t> sharing{};  // reference count
