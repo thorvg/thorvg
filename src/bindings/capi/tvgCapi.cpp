@@ -940,6 +940,13 @@ TVG_API Tvg_Result tvg_scene_add_effect_motion_blur(Tvg_Paint scene, double dist
     return TVG_RESULT_INVALID_ARGUMENT;
 }
 
+TVG_API Tvg_Result tvg_scene_add_effect_feather(Tvg_Paint scene, double outer, double inner)
+{
+    auto paint = reinterpret_cast<Paint*>(scene);
+    if (!paint || paint->type() != Type::Scene) return TVG_RESULT_INVALID_ARGUMENT;
+    return (Tvg_Result) static_cast<Scene*>(paint)->add(SceneEffect::Feather, outer, inner);
+}
+
 TVG_API Tvg_Result tvg_scene_add_effect_fill(Tvg_Paint scene, int r, int g, int b, int a)
 {
     if (scene) return (Tvg_Result) reinterpret_cast<Scene*>(scene)->add(SceneEffect::Fill, r, g, b, a);

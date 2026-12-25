@@ -38,6 +38,13 @@ struct SceneImpl : Scene
     bool fixed = false;   //true: fixed scene size, false: dynamic size
     bool vdirty = false;
     uint8_t opacity;      //for composition
+#if defined(THORVG_GL_ENGINE_SUPPORT) || defined(THORVG_WG_ENGINE_SUPPORT)
+    bool isolate = false;
+    uint32_t skipped = 0;
+#else
+    static constexpr bool isolate = false;
+    static constexpr uint32_t skipped = 0;
+#endif
 
     SceneImpl() : impl(Paint::Impl(this))
     {
@@ -55,12 +62,17 @@ struct SceneImpl : Scene
         fixed = (size.x > 0 && size.y > 0) ? true : false;
     }
 
+    uint32_t effectCount() const
+    {
+        return effects ? effects->count - skipped : 0;
+    }
+
     uint8_t needComposition(uint8_t opacity)
     {
         if (opacity == 0 || paints.empty()) return 0;
 
         //post effects, masking, blending may require composition
-        if (effects) impl.mark(CompositionFlag::PostProcessing);
+        if (effectCount()) impl.mark(CompositionFlag::PostProcessing);
         if (PAINT(this)->mask(nullptr) != MaskMethod::None) impl.mark(CompositionFlag::Masking);
         if (impl.blendMethod != BlendMethod::Normal) impl.mark(CompositionFlag::Blending);
 
@@ -87,6 +99,23 @@ struct SceneImpl : Scene
     {
         if (paints.empty()) return true;
 
+#if defined(THORVG_GL_ENGINE_SUPPORT) || defined(THORVG_WG_ENGINE_SUPPORT)
+        // A skipped Feather must not force composition on software canvases.
+        auto feather = false;
+        if (effects) {
+            skipped = 0;
+            for (auto p : *effects) {
+                renderer->prepare(p, transform);
+                if (p->type != SceneEffect::Feather) continue;
+                if (p->valid) feather = true;
+                else ++skipped;
+            }
+        }
+        // Single-child opacity moves between the paint and the feathered surface.
+        if (feather != isolate && opacity < 255 && paints.size() == 1) flag |= RenderUpdateFlag::Children;
+        isolate = feather;
+#endif
+
         if (needComposition(opacity)) {
             /* Overriding opacity value. If this scene is half-translucent,
                It must do intermediate composition with that opacity value. */
@@ -104,11 +133,13 @@ struct SceneImpl : Scene
         //recover the condition
         if (fixed) renderer->partial(recover);
 
+#if !defined(THORVG_GL_ENGINE_SUPPORT) && !defined(THORVG_WG_ENGINE_SUPPORT)
         if (effects) {
             for (auto& p : *effects) {
                 renderer->prepare(p, transform);
             }
         }
+#endif
 
         //this viewport update is more performant than in bounds(). No idea.
         auto vport = renderer->viewport();
@@ -126,7 +157,7 @@ struct SceneImpl : Scene
 
         //bounds(renderer) here hinders parallelization
         //TODO: we can bring the precise effects region here
-        if (fixed || effects) impl.damage(vport);
+        if (fixed || effectCount()) impl.damage(vport);
 
         return true;
     }
@@ -137,7 +168,7 @@ struct SceneImpl : Scene
 
         RenderCompositor* cmp = nullptr;
         // its parent is already in composition mode, maybe parasitize its surface
-        auto incomposite = (uint8_t(CompositionFlag::PostProcessing) & uint8_t(flag)) && !effects;
+        auto incomposite = (uint8_t(CompositionFlag::PostProcessing) & uint8_t(flag)) && !effectCount();
         auto ret = true;
 
         renderer->blend(impl.blendMethod);
@@ -147,15 +178,18 @@ struct SceneImpl : Scene
             renderer->beginComposite(cmp, MaskMethod::None, opacity);
         }
 
+        // Feather needs the composited alpha, including opacity and masks of child scenes.
+        auto childFlag = isolate ? CompositionFlag::Invalid : impl.cmpFlag;
         for (auto paint : paints) {
-            ret &= paint->pImpl->render(renderer, impl.cmpFlag);
+            ret &= paint->pImpl->render(renderer, childFlag);
         }
 
         if (cmp) {
             //Apply post effects if any.
-            if (effects) {
+            auto count = effectCount();
+            if (count) {
                 //Notify the possibility of the direct composition of the effect result to the origin surface.
-                auto direct = (effects->count == 1) & (impl.marked(CompositionFlag::PostProcessing));
+                auto direct = (count == 1) & (impl.marked(CompositionFlag::PostProcessing));
                 for (auto& p : *effects) {
                     if (p->valid) renderer->render(cmp, p, direct);
                 }
@@ -183,7 +217,7 @@ struct SceneImpl : Scene
         }
 
         //Extends the render region if post effects require
-        if (effects) {
+        if (effectCount()) {
             for (auto effect : *effects) {
                 if (!effect->valid || !impl.renderer->region(effect)) continue;
                 // Each effect expands the output of the preceding effects.
@@ -265,6 +299,12 @@ struct SceneImpl : Scene
             for (auto& p : *effects) {
                 RenderEffect* ret = nullptr;
                 switch (p->type) {
+#if defined(THORVG_GL_ENGINE_SUPPORT) || defined(THORVG_WG_ENGINE_SUPPORT)
+                    case SceneEffect::Feather: {
+                        ret = new RenderEffectFeather(*static_cast<RenderEffectFeather*>(p));
+                        break;
+                    }
+#endif
                     case SceneEffect::GaussianBlur: {
                         ret = new RenderEffectGaussianBlur(*(RenderEffectGaussianBlur*)(p));
                         break;
@@ -310,7 +350,7 @@ struct SceneImpl : Scene
 
         //Don't need to damage for children
         auto recover = (fixed && impl.renderer) ? impl.renderer->partial(true) : false;
-        auto partialDmg = !(effects || fixed || recover);
+        auto partialDmg = !(effectCount() || fixed || recover);
 
         auto itr = paints.begin();
         while (itr != paints.end()) {
@@ -321,7 +361,7 @@ struct SceneImpl : Scene
             paints.erase(itr++);
         }
         if (fixed && impl.renderer) impl.renderer->partial(recover);
-        if (effects || fixed) impl.damage(vport);  //redraw scene full region
+        if (effectCount() || fixed) impl.damage(vport);  //redraw scene full region
 
         return Result::Success;
     }
@@ -398,9 +438,12 @@ struct SceneImpl : Scene
                 if (impl.renderer) impl.renderer->dispose(p);
                 delete (p);
             }
+            if (damage && effectCount()) impl.damage(vport);
             delete(effects);
             effects = nullptr;
-            if (damage) impl.damage(vport);
+#if defined(THORVG_GL_ENGINE_SUPPORT) || defined(THORVG_WG_ENGINE_SUPPORT)
+            skipped = 0;
+#endif
         }
         return Result::Success;
     }

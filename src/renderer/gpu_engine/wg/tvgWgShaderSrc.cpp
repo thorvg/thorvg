@@ -912,6 +912,234 @@ fn fs_main_unpremultiplied(in: VertexOutput) -> @location(0) vec4f {
 // shader source: effects
 //************************************************************************
 
+// clang-format off
+// Strip comments and indentation from the embedded shader. WGSL structs contain commas.
+#define TVG_COMPOSE_SHADER(...) #__VA_ARGS__
+
+const char* cShaderSrc_Feather = TVG_COMPOSE_SHADER(
+    struct Params {
+        size: vec2f,
+        widths: vec2f,
+        phase: vec2f,
+        bias: f32,
+        pitch: f32,
+    }
+    @group(0) @binding(1) var field: texture_2d<f32>;
+    @group(1) @binding(1) var color: texture_2d<f32>;
+    @group(2) @binding(0) var<uniform> params: Params;
+    @group(3) @binding(1) var source: texture_2d<f32>;
+
+    @vertex
+    fn vs_main(@builtin(vertex_index) id: u32) -> @builtin(position) vec4f {
+        let p = vec2f(f32(id & 1u), f32(id >> 1u));
+        return vec4f(p * 4.0 - 1.0, 0.0, 1.0);
+    }
+
+    struct Row {
+        @location(0) field: vec4f,
+        @location(1) color: vec4f,
+    }
+
+    @fragment
+    fn fs_feather_horz(@builtin(position) pos: vec4f) -> Row {
+        let p = vec2i(clamp(i32(floor(pos.x) * params.pitch - params.phase.x), 0, i32(params.size.x) - 1), i32(pos.y));
+        var sum = textureLoad(source, p, 0);
+        let inside = sum.a > 0.0;
+        var cap = sum.a;
+        // Only the distance to the opposite class is nonzero.
+        var d = 255.0;
+        var side = 0.0;
+        let widths = params.widths;
+        let radius = i32(ceil(widths.x));
+        let limit = select(radius, max(radius, i32(min(255.0, ceil(widths.y + 0.5)))), inside);
+        let last = i32(params.size.x) - 1;
+        for (var i = 1; i <= limit; i++) {
+            let l = textureLoad(source, vec2i(max(p.x - i, 0), p.y), 0);
+            let r = textureLoad(source, vec2i(min(p.x + i, last), p.y), 0);
+            let a = max(l.a, r.a);
+            if (d == 255.0 && select(a > 0.0, min(l.a, r.a) == 0.0, inside)) {
+                d = f32(i);
+                side = f32(select(r.a > l.a, r.a < l.a, inside));
+            }
+            if (i > radius) {
+                if (d < 255.0) { break; }
+                continue;
+            }
+            let cost = f32(i * i);
+            // Bound coverage with a 15 px half-weight radius for thin strokes.
+            cap = max(cap, a * 225.0 / (225.0 + cost));
+            let w = params.bias / (params.bias + cost);
+            sum += (l + r) * (w * w);
+        }
+        // Store the row weight in BA alongside the direction bit. The fourth root
+        // preserves faint taps and fits even 511 full samples in seven integer bits.
+        let dx = select(vec2f(d, 0.0), vec2f(0.0, d), inside);
+        let weight = sqrt(sqrt(sum.a)) * 16.0;
+        return Row(vec4f(dx / 255.0, (side * 128.0 + floor(weight)) / 255.0, fract(weight)),
+                   vec4f(sum.rgb / max(sum.a, 1e-12), cap * (1.0 + dx.x * dx.x / 225.0)));
+    }
+
+    fn tint(p: vec2i, row: vec4f, cost: f32, cap: ptr<function, f32>) -> vec4f {
+        let c = textureLoad(color, p, 0);
+        let x = row.r * 255.0;
+        *cap = max(*cap, c.a / (225.0 + x * x + cost));
+        // Restore the weighted row alpha and apply the same kernel vertically.
+        // The common scale cancels when the final color is normalized.
+        let weight = row.b * 255.0 - select(0.0, 128.0, row.b > 0.5) + row.a;
+        let w = weight * weight * (params.bias / (params.bias + cost));
+        return vec4f(c.rgb, 1.0) * (w * w);
+    }
+
+    // Keep the original premultiplied color for existing coverage.
+    fn cover(src: vec4f, halo: vec4f) -> vec4f {
+        if (halo.a < src.a) { return select(src, src * (halo.a / src.a), params.widths.y > 0.0); }
+        if (params.widths.x == 0.0 || halo.a == 0.0) { return src; }
+        return src + halo * (1.0 - src.a / halo.a);
+    }
+
+    // Follow the faint end of a soft ramp. A thin antialiased stroke can
+    // split its coverage across neighboring pixels without a filled interior.
+    fn coverage(q: vec2i, inward: vec2i, last: vec2i, edge: f32, bound: f32) -> f32 {
+        if (edge >= bound) { return edge; }
+        var low = edge;
+        var high = edge;
+        var probe = q + 2 * inward;
+        // Probe two pixels inward so the 3x3 neighborhood fits on diagonal edges.
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
+                let offset = vec2i(x, y);
+                let alpha = textureLoad(source, clamp(q + offset, vec2i(0), last), 0).a;
+                if (alpha > 0.0) { low = min(low, alpha); }
+                if (alpha > high) {
+                    high = alpha;
+                    probe = q + 2 * offset;
+                }
+            }
+        }
+        // A single antialiasing step can reach full coverage in one texel.
+        if (high >= bound && low + 0.5 / 255.0 >= 0.25 * bound) { return high; }
+        if (high <= 0.25 * bound || interior(probe)) { return low; }
+        return mix(low, bound, smoothstep(0.25 * bound, 0.5 * bound, high));
+    }
+
+    @fragment
+    fn fs_feather_vert(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+        let widths = params.widths;
+        let coarse = params.pitch > 1.0;
+        let center = clamp(vec2i(floor(pos.xy) * params.pitch - params.phase), vec2i(0), vec2i(params.size) - 1);
+        let p = vec2i(i32(pos.x), center.y);
+        let last = vec2i(params.size) - 1;
+        let src = textureLoad(source, center, 0);
+        let inside = src.a > 0.0;
+        if ((!coarse && widths.y == 0.0 && src.a == 1.0) || (widths.x == 0.0 && !inside)) { return src; }
+
+        // Minimize dx squared + dy squared across rows. The nearest offset also
+        // identifies the source samples needed to recover subpixel coverage.
+        let row = textureLoad(field, p, 0);
+        var best = select(row.r, row.g, inside) * 255.0;
+        var delta = vec2f(select(-best, best, row.b > 0.5), 0.0);
+        best *= best;
+        var cap = 0.0;
+        let spread = widths.x > 0.0 && (coarse || src.a < 1.0);
+        var sum = src;
+        if (spread) { sum = tint(p, row, 0.0, &cap); }
+        // Translucent edges need the same outer search radius on both axes.
+        let radius = select(0, i32(ceil(widths.x)), spread);
+        let limit = select(radius, max(radius, i32(min(255.0, ceil(widths.y + 0.5)))), inside);
+        for (var i = 1; i <= limit; i++) {
+            let cost = f32(i * i);
+            if (i > radius && cost >= best) { break; }
+            let u = vec2i(p.x, max(p.y - i, 0));
+            let v = vec2i(p.x, min(p.y + i, last.y));
+            let l = textureLoad(field, u, 0);
+            let r = textureLoad(field, v, 0);
+            let up = select(l.r < r.r, l.g < r.g, inside);
+            let x = select(min(l.r, r.r), min(l.g, r.g), inside) * 255.0;
+            if (cost + x * x < best) {
+                best = cost + x * x;
+                delta = vec2f(select(-x, x, select(r.b, l.b, up) > 0.5), f32(select(i, -i, up)));
+            }
+            // Later rows cannot reach the 3x3 neighborhood of an interior pixel.
+            if (i == 1 && !coarse && inside && widths.y == 0.0 && best >= 3.0) { return src; }
+            if (i <= radius) {
+                sum += tint(u, l, cost, &cap);
+                sum += tint(v, r, cost, &cap);
+            }
+        }
+
+        // Recover the partial coverage of the last occupied texel along the dominant axis.
+        let axis = select(vec2i(0, i32(sign(delta.y))), vec2i(i32(sign(delta.x)), 0), abs(delta.x) > abs(delta.y));
+        let q = center + vec2i(round(delta)) - select(vec2i(0), axis, inside);
+        let edge = textureLoad(source, clamp(q, vec2i(0), last), 0).a;
+        var d = sqrt(best);
+        var a = src.a;
+        if (!inside || (spread && (coarse || best < 3.0))) {
+            let bound = min(1.0, cap * (225.0 + select(best, 0.0, inside)));
+            a = coverage(q, select(axis, -axis, inside), last, edge, bound);
+            // A diagonal boundary can put the current pixel outside the edge samples.
+            if (!coarse) { a = max(a, src.a); }
+        }
+        d = select(0.5 - d, d - 0.5, inside) - max(0.0, 1.0 - edge / max(a, 1e-6));
+        let fade = smoothstep(-widths.x, widths.y, d);
+        // When the entire cell is inside, tag the fade with an impossible premultiplied
+        // color. Reconstruction can then keep the original texture and opacity variations.
+        let span = ceil(params.pitch);
+        if (coarse && inside && best > 2.0 * span * span) { return vec4f(1.0, fade, 0.0, 0.0); }
+        let halo = vec4f(sum.rgb / max(sum.a, 1e-16), 1.0) * (a * fade);
+        if (coarse) { return halo; }
+        return mix(src, cover(src, halo), min(1.0, widths.x + widths.y));
+    }
+
+    fn resolve(src: vec4f, p: vec2i, ceiling: f32) -> vec4f {
+        let c = textureLoad(field, p, 0);
+        if (c.r == 1.0 && c.a == 0.0) { return src * c.g; }
+        if (c.a > ceiling) { return src * (ceiling / src.a); }
+        return cover(src, c);
+    }
+
+    // Keep the opacity of translucent interiors even when the grid straddles an edge.
+    fn interior(p: vec2i) -> bool {
+        let last = vec2i(params.size) - 1;
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
+                if (textureLoad(source, clamp(p + vec2i(x, y), vec2i(0), last), 0).a == 0.0) { return false; }
+            }
+        }
+        return true;
+    }
+
+    @fragment
+    fn fs_feather_up(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+        let p = floor(pos.xy);
+        let src = textureLoad(source, vec2i(p), 0);
+        // An untagged sample can be at most one cell diagonal inside the edge.
+        var ceiling = 1.0;
+        if (src.a > 0.0 && src.a < 1.0 && interior(vec2i(p))) {
+            let span = ceil(params.pitch);
+            ceiling = src.a * smoothstep(-params.widths.x, params.widths.y, sqrt(2.0) * span - 0.5);
+        }
+        let cell = floor((p + params.phase) / params.pitch);
+        let start = max(floor(cell * params.pitch - params.phase), vec2f(0.0));
+        let end = min(floor((cell + 1.0) * params.pitch - params.phase), params.size - 1.0);
+        let t = (p - start) / max(end - start, vec2f(1.0));
+        let a = vec2i(cell);
+        let b = min(a + 1, vec2i(ceil((params.size - 1.0 + params.phase) / params.pitch)));
+        let top = mix(resolve(src, a, ceiling), resolve(src, vec2i(b.x, a.y), ceiling), t.x);
+        let bottom = mix(resolve(src, vec2i(a.x, b.y), ceiling), resolve(src, b, ceiling), t.x);
+        let result = mix(top, bottom, t.y);
+        // A coarse cell may straddle a soft edge. An occupied texel has a signed
+        // distance of at least -0.5, even with partial coverage.
+        if (params.widths.y > 0.0 && result.a < src.a) {
+            let fade = smoothstep(-params.widths.x, params.widths.y, -0.5);
+            if (result.a < src.a * fade) { return src * fade; }
+        }
+        return result;
+    }
+);
+
+#undef TVG_COMPOSE_SHADER
+// clang-format on
+
 const char* cShaderSrc_Shadow = R"(
 struct VertexInput { @location(0) position: vec2f, @location(1) texCoord: vec2f };
 struct VertexOutput { @builtin(position) position: vec4f, @location(0) texCoord: vec2f };
