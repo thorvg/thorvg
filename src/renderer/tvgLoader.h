@@ -74,7 +74,7 @@ struct Loader
     Loader* chain = nullptr;  // next in the hashkey bucket
 
     FileType type;               // current loader file type
-    atomic<uint16_t> sharing{};  // reference count
+    atomic<uint32_t> sharing{};  // reference count
     Ownership owner = Ownership::Borrow;
     bool readied = false;        // read done already
     bool cached = false;         // cached for sharing
