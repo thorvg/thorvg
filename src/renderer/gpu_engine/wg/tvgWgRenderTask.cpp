@@ -21,39 +21,56 @@
  */
 
 #include "tvgWgRenderTask.h"
-#include <iostream>
 
 //***********************************************************************
 // WgBatchTask
 //***********************************************************************
 
-WgBatchTask::WgBatchTask(WgShape* first, WgShape* second, bool stencilBatch) :
-    shapes{2}, stencilBatch(stencilBatch)
+WgBatchTask::WgBatchTask(WgShape* first) : shapes{2}
 {
     shapes.push(first);
-    shapes.push(second);
+}
+
+void WgBatchTask::append(WgShape* shape, const GpuBatchScheduler::Slot& slot)
+{
+    shapes.push(shape);
+    if (slot.batch.type == GpuBatch::Stencil) {
+        // Each stencil shape contributes one cover quad.
+        range.cover.vertexCount = slot.count * shape->bboxMesh.vbuffer.count;
+        range.cover.indexCount = slot.count * shape->bboxMesh.ibuffer.count;
+    }
+    range.viewport = slot.bounds.region;
+    range.vertexCount = slot.batch.vertexCount - range.cover.vertexCount;
+    range.indexCount = slot.batch.indexCount - range.cover.indexCount;
 }
 
 void WgBatchTask::stage(WgCompositor& compositor)
 {
-    if (stencilBatch) compositor.requestStencilBatch(shapes, stencilRange);
-    else compositor.requestSolidBatch(shapes, solidRange);
+    compositor.requestShapeBatch(shapes, range);
 }
 
 void WgBatchTask::run(WgContext&, WgCompositor& compositor)
 {
-    if (stencilBatch) compositor.renderStencilBatch(shapes, stencilRange);
-    else compositor.renderSolidBatch(solidRange);
+    if (range.cover.indexCount) compositor.renderStencilBatch(shapes, range);
+    else compositor.renderSolidBatch(range);
 }
 
 //***********************************************************************
 // WgImageBatchTask
 //***********************************************************************
 
-WgImageBatchTask::WgImageBatchTask(WgImage* first, WgImage* second) : images{2}
+WgImageBatchTask::WgImageBatchTask(WgImage* first) :
+    images{2}
 {
     images.push(first);
-    images.push(second);
+}
+
+void WgImageBatchTask::append(WgImage* image, const GpuBatchScheduler::Slot& slot)
+{
+    images.push(image);
+    range.viewport = slot.bounds.region;
+    range.vertexCount = slot.batch.vertexCount / 2;  // position and UV
+    range.indexCount = slot.batch.indexCount;
 }
 
 void WgImageBatchTask::stage(WgCompositor& compositor)
@@ -72,19 +89,105 @@ void WgImageBatchTask::run(WgContext&, WgCompositor& compositor)
 
 void WgPaintTask::stage(WgCompositor& compositor)
 {
-    if (renderPaint->type() == tvg::Type::Shape) compositor.requestShape((WgShape*)renderPaint);
-    if (renderPaint->type() == tvg::Type::Picture) compositor.requestImage((WgImage*)renderPaint);
+    if (renderPaint->type() == tvg::Type::Shape) {
+        auto shape = static_cast<WgShape*>(renderPaint);
+        if (part == Fill) compositor.requestFill(shape);
+        else if (part == Stroke) compositor.requestStroke(shape);
+        else compositor.requestShape(shape);
+    } else if (renderPaint->type() == tvg::Type::Picture) compositor.requestImage(static_cast<WgImage*>(renderPaint));
 }
 
 void WgPaintTask::run(WgContext& context, WgCompositor& compositor)
 {
-    if (renderPaint->type() == tvg::Type::Shape) compositor.renderShape(context, (WgShape*)renderPaint, blendMethod);
-    if (renderPaint->type() == tvg::Type::Picture) compositor.renderImage(context, (WgImage*)renderPaint, blendMethod);
+    if (renderPaint->type() == tvg::Type::Shape) {
+        auto shape = static_cast<WgShape*>(renderPaint);
+        if (part == Fill) compositor.renderFill(context, shape, blendMethod);
+        else if (part == Stroke) compositor.renderStroke(context, shape, blendMethod);
+        else compositor.renderShape(context, shape, blendMethod);
+    } else if (renderPaint->type() == tvg::Type::Picture) compositor.renderImage(context, static_cast<WgImage*>(renderPaint), blendMethod);
 }
 
 //***********************************************************************
 // WgSceneTask
 //***********************************************************************
+
+WgSceneTask::~WgSceneTask()
+{
+    for (auto child : children)
+        delete child;
+}
+
+void WgSceneTask::add(WgShape* shape, BlendMethod blend, GpuBatchScheduler& scheduler)
+{
+    auto& fill = shape->shape;
+    auto& stroke = shape->stroke;
+    if (!fill.setting.valid && !stroke.setting.valid) return;
+    auto hasStroke = stroke.setting.valid && !stroke.mesh.ibuffer.empty();
+
+    GpuBatch batch;
+    batch.blend = blend;
+    if (blend == BlendMethod::Normal && fill.setting.valid && !fill.mesh.ibuffer.empty()) {
+        if (shape->convex && fill.setting.fillType == WgRenderSettingsType::Solid) {
+            batch.type = GpuBatch::Solid;
+            batch.vertexCount = fill.mesh.vbuffer.count;
+            batch.indexCount = fill.mesh.ibuffer.count;
+        } else if (!shape->convex && !hasStroke) {
+            batch.type = GpuBatch::Stencil;
+            batch.mode = static_cast<uint8_t>(shape->fillRule);
+            batch.vertexCount = fill.mesh.vbuffer.count + shape->bboxMesh.vbuffer.count;
+            batch.indexCount = fill.mesh.ibuffer.count + shape->bboxMesh.ibuffer.count;
+        }
+    }
+
+    if (batch.type != GpuBatch::Solid || !hasStroke || !shape->clips.empty()) return add(shape, batch, scheduler);
+
+    // Only the fill can join a batch. Keep the stroke in paint order.
+    GpuBatch outline;
+    if (shape->strokeFirst) add(shape, outline, scheduler, WgPaintTask::Stroke);
+    add(shape, batch, scheduler, WgPaintTask::Fill);
+    if (!shape->strokeFirst) add(shape, outline, scheduler, WgPaintTask::Stroke);
+}
+
+void WgSceneTask::add(WgImage* image, BlendMethod blend, GpuBatchScheduler& scheduler)
+{
+    GpuBatch batch;
+    batch.blend = blend;
+    if (blend == BlendMethod::Normal && image->bindGroup) {
+        batch.type = GpuBatch::Image;
+        batch.resource = reinterpret_cast<uintptr_t>(image->bindGroup);
+        batch.opacity = image->opacity;
+        batch.vertexCount = image->mesh.vbuffer.count + image->mesh.tbuffer.count;
+        batch.indexCount = image->mesh.ibuffer.count;
+    }
+    add(image, batch, scheduler);
+}
+
+void WgSceneTask::add(WgPaint* paint, GpuBatch& batch, GpuBatchScheduler& scheduler, WgPaintTask::Part part)
+{
+    const GpuBatchScheduler::Slot* slot = nullptr;
+    if (paint->clips.empty()) {
+        auto bounds = paint->clippedBounds();
+        if (bounds.invalid()) return;
+        batch.viewport = paint->viewport;
+        slot = scheduler.schedule(children.count, batch, bounds);
+    }
+    if (!slot) {
+        children.push(new WgPaintTask(paint, batch.blend, part));
+        return;
+    }
+
+    // Promote the first paint only when a second draw joins it.
+    auto& child = children[slot->index];
+    if (slot->count == 2) {
+        auto first = static_cast<WgPaintTask*>(child);
+        if (batch.type == GpuBatch::Image) child = new WgImageBatchTask(static_cast<WgImage*>(first->renderPaint));
+        else child = new WgBatchTask(static_cast<WgShape*>(first->renderPaint));
+        delete first;
+    }
+
+    if (batch.type == GpuBatch::Image) static_cast<WgImageBatchTask*>(child)->append(static_cast<WgImage*>(paint), *slot);
+    else static_cast<WgBatchTask*>(child)->append(static_cast<WgShape*>(paint), *slot);
+}
 
 void WgSceneTask::stage(WgCompositor& compositor)
 {

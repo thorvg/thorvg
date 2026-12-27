@@ -154,9 +154,7 @@ void WgRenderer::release()
     // clear render  pool
     mRenderTargetPool.release(mContext);
 
-    // clear rendering tree stacks
     mCompositorList.clear();
-    mRenderTargetStack.clear();
     mRenderTargetRoot.release(mContext);
 
     // release context handles
@@ -310,8 +308,7 @@ RenderData WgRenderer::prepare(RenderSurface* surface, RenderData data, const Ma
 
     // update paint settings
     image->viewport = vport;
-    image->transform = transform;
-    image->setting.update(surface->cs, opacity);
+    image->opacity = image->setting.update(surface->cs, opacity);
 
     if (flags & (RenderUpdateFlag::Transform | RenderUpdateFlag::Image)) image->update(surface, transform);
 
@@ -335,15 +332,13 @@ bool WgRenderer::preRender()
 {
     if (mContext.invalid()) return false;
 
-    mSolidBatch = {};
-    mStencilBatch = {};
+    mScheduler.clear();
     mCompositor.reset(mContext);
 
-    assert(mRenderTargetStack.count == 0);
-    mRenderTargetStack.push(&mRenderTargetRoot);
+    assert(!mCurrentScene);
 
     // create root compose settings
-    WgCompose* compose = new WgCompose();
+    auto compose = new WgCompose();
     compose->aabb = {0, 0, (int32_t)mSurface.w, (int32_t)mSurface.h};
     compose->blend = BlendMethod::Normal;
     compose->method = MaskMethod::None;
@@ -351,59 +346,39 @@ bool WgRenderer::preRender()
     mCompositorList.push(compose);
 
     // create root scene
-    WgSceneTask* sceneTask = new WgSceneTask(&mRenderTargetRoot, compose, nullptr);
-    mRenderTaskList.push(sceneTask);
-    mSceneTaskStack.push(sceneTask);
+    mCurrentScene = new WgSceneTask(&mRenderTargetRoot, compose, nullptr);
     return true;
 }
-
 
 bool WgRenderer::renderShape(RenderData data)
 {
-    auto rdata = (WgShape*)data;
-    WgSceneTask* sceneTask = mSceneTaskStack.last();
-
-    if (mSolidBatch.draw(sceneTask, rdata, mBlendMethod, mRenderTaskList)) return true;
-    if (mStencilBatch.draw(sceneTask, rdata, mBlendMethod, mRenderTaskList)) return true;
-
-    WgPaintTask* paintTask = new WgPaintTask(rdata, mBlendMethod);
-    sceneTask->children.push(paintTask);
-    mRenderTaskList.push(paintTask);
+    mCurrentScene->add(static_cast<WgShape*>(data), mBlendMethod, mScheduler);
     return true;
 }
 
-
 bool WgRenderer::renderImage(RenderData data)
 {
-    auto rdata = (WgImage*)data;
-    WgSceneTask* sceneTask = mSceneTaskStack.last();
-    if (mSolidBatch.draw(sceneTask, rdata, mBlendMethod, mRenderTaskList)) return true;
-
-    WgPaintTask* paintTask = new WgPaintTask(rdata, mBlendMethod);
-    sceneTask->children.push(paintTask);
-    mRenderTaskList.push(paintTask);
+    mCurrentScene->add(static_cast<WgImage*>(data), mBlendMethod, mScheduler);
     return true;
 }
 
 
 bool WgRenderer::postRender()
 {
-    WgSceneTask* sceneTaskRoot = mSceneTaskStack.last();
-    sceneTaskRoot->stage(mCompositor);
+    assert(mCurrentScene && !mCurrentScene->parent);
+    mCurrentScene->stage(mCompositor);
 
     // flush stage data to gpu
     mCompositor.flush(mContext);
 
     mCompositor.beginCommands(mContext);
-    sceneTaskRoot->clearBuffer = mClearBuffer;
-    sceneTaskRoot->run(mContext, mCompositor);
+    mCurrentScene->clearBuffer = mClearBuffer;
+    mCurrentScene->run(mContext, mCompositor);
     mCompositor.submitCommands(mContext);
 
     // clear the render tasks tree
-    mSceneTaskStack.pop();
-    mRenderTargetStack.pop();
-    for (auto& p : mRenderTaskList) delete (p);
-    mRenderTaskList.clear();
+    delete mCurrentScene;
+    mCurrentScene = nullptr;
     for (auto& p : mCompositorList) delete (p);
     mCompositorList.clear();
     return true;
@@ -568,7 +543,7 @@ WgRenderer::~WgRenderer()
 RenderCompositor* WgRenderer::target(const RenderRegion& region, TVG_UNUSED ColorSpace cs, TVG_UNUSED CompositionFlag flags)
 {
     // create and setup compose data
-    WgCompose* compose = new WgCompose();
+    auto compose = new WgCompose();
     compose->aabb = RenderRegion::intersect(region, {0, 0, int32_t(mSurface.w), int32_t(mSurface.h)});
     compose->flags = flags;
     mCompositorList.push(compose);
@@ -579,69 +554,53 @@ RenderCompositor* WgRenderer::target(const RenderRegion& region, TVG_UNUSED Colo
 // please, keep beginComposite/endComposite aligned by logic
 bool WgRenderer::beginComposite(RenderCompositor* cmp, MaskMethod method, uint8_t opacity)
 {
-    // current composition
-    WgCompose* compose = (WgCompose*)cmp;
-    // allocate new render target and push to the render tree stack
-    WgRenderTarget* newRenderTarget = mRenderTargetPool.allocate(mContext, compose->aabb);
-    mRenderTargetStack.push(newRenderTarget);
-    // current and new scenes
-    WgSceneTask* curSceneTask = mSceneTaskStack.last();
-    WgSceneTask* newSceneTask = new WgSceneTask(newRenderTarget, compose, curSceneTask);
-    // setup masking and blending scenes configuration
-    if ((compose->flags & (tvg::Blending | tvg::Masking)) == (tvg::Blending | tvg::Masking)) {
-        // new scene task must be as masked but not blended
-        newSceneTask->compose->method = curSceneTask->compose->method;
-        newSceneTask->compose->opacity = 255;
-        newSceneTask->compose->blend = BlendMethod::Normal;
-        newSceneTask->maskScene = curSceneTask->maskScene;
-        newSceneTask->dstScene = curSceneTask;
-        // cur scene task must be blended but not masked
-        curSceneTask->compose->method = MaskMethod::None;
-        curSceneTask->compose->opacity = opacity;
-        curSceneTask->compose->blend = mBlendMethod;
-        curSceneTask->maskScene = nullptr;
-    } else // setup masking scenes configuration
-    if (method != MaskMethod::None) {
-        // new scene task must be masked
-        newSceneTask->compose->masked = true;
-        newSceneTask->compose->method = method;
-        newSceneTask->compose->opacity = opacity;
-        newSceneTask->compose->blend = BlendMethod::Normal;
-        newSceneTask->maskScene = curSceneTask;
-        newSceneTask->dstScene = curSceneTask->dstScene;
-        // cur scene task must not be blended
-        curSceneTask->dstScene = nullptr;
-    } else // setup blending scenes configuration
-    if (method == MaskMethod::None) {
-        // new scene task must be blended
-        newSceneTask->compose->method = MaskMethod::None;
-        newSceneTask->compose->opacity = opacity;
-        newSceneTask->compose->blend = mBlendMethod;
-        newSceneTask->maskScene = nullptr;
-        newSceneTask->dstScene = curSceneTask;
-    }
-    curSceneTask->children.push(newSceneTask);
-    mRenderTaskList.push(newSceneTask);
-    mSceneTaskStack.push(newSceneTask);
+    auto compose = static_cast<WgCompose*>(cmp);
+    auto target = mRenderTargetPool.allocate(mContext, compose->aabb);
+    auto scene = new WgSceneTask(target, compose, mCurrentScene);
 
+    if ((compose->flags & (tvg::Blending | tvg::Masking)) == (tvg::Blending | tvg::Masking)) {
+        // Apply the mask here and blend the result in the parent.
+        compose->method = mCurrentScene->compose->method;
+        compose->opacity = 255;
+        compose->blend = BlendMethod::Normal;
+        scene->maskScene = mCurrentScene->maskScene;
+        scene->dstScene = mCurrentScene;
+        mCurrentScene->compose->method = MaskMethod::None;
+        mCurrentScene->compose->opacity = opacity;
+        mCurrentScene->compose->blend = mBlendMethod;
+        mCurrentScene->maskScene = nullptr;
+    } else if (method != MaskMethod::None) {
+        compose->masked = true;
+        compose->method = method;
+        compose->opacity = opacity;
+        compose->blend = BlendMethod::Normal;
+        scene->maskScene = mCurrentScene;
+        scene->dstScene = mCurrentScene->dstScene;
+        mCurrentScene->dstScene = nullptr;
+    } else {
+        compose->method = MaskMethod::None;
+        compose->opacity = opacity;
+        compose->blend = mBlendMethod;
+        scene->dstScene = mCurrentScene;
+    }
+
+    mCurrentScene->children.push(scene);
+    mCurrentScene = scene;
+    mScheduler.reset();
     return true;
 }
 
 
-// please, keep beginComposite/endComposite aligned by logic
 bool WgRenderer::endComposite(RenderCompositor* cmp)
 {
-    // pop targets and scenes from render tree
-    mRenderTargetPool.pool.push(mRenderTargetStack.last());
-    mSceneTaskStack.pop();
-    mRenderTargetStack.pop();
-    // in a case of masked target we must pop mask targets and scenes also
-    WgCompose* compose = (WgCompose*)cmp;
-    if (compose->masked) {
-        mRenderTargetPool.pool.push(mRenderTargetStack.last());
-        mSceneTaskStack.pop();
-        mRenderTargetStack.pop();
-    }
+    auto pop = [this]() {
+        mRenderTargetPool.pool.push(mCurrentScene->targetState.target);
+        mCurrentScene = mCurrentScene->parent;
+    };
+
+    pop();
+    if (static_cast<WgCompose*>(cmp)->masked) pop();
+    mScheduler.reset();
     return true;
 }
 
@@ -704,8 +663,7 @@ bool WgRenderer::region(RenderEffect* effect)
 
 bool WgRenderer::render(RenderCompositor* cmp, const RenderEffect* effect, TVG_UNUSED bool direct)
 {
-    auto sceneTask = mSceneTaskStack.last();
-    sceneTask->effects.push(effect);
+    mCurrentScene->effects.push(effect);
     return true;
 }
 

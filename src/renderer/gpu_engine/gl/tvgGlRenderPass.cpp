@@ -36,20 +36,10 @@ static Matrix _viewMatrix(const RenderRegion& vp)
     return mvp * postMatrix;
 }
 
-GlRenderPass::GlRenderPass(GlRenderTarget* fbo) :
-    fbo(fbo), mTasks(), mDrawDepth(0), mViewMatrix(tvg::identity())
+GlRenderPass::GlRenderPass(GlRenderTarget* fbo, GlPrograms& programs, GlStageBuffer& gpuBuffer, GpuBatchScheduler& scheduler) :
+    fbo(fbo), mPrograms(programs), mGpuBuffer(gpuBuffer), mScheduler(scheduler), mViewMatrix(tvg::identity())
 {
     if (fbo) mViewMatrix = _viewMatrix(fbo->viewport);
-}
-
-GlRenderPass::GlRenderPass(GlRenderPass&& other) :
-    fbo(other.fbo), mTasks(), mDrawDepth(0), mViewMatrix(other.mViewMatrix)
-{
-    mTasks.push(other.mTasks);
-
-    other.mTasks.clear();
-
-    mDrawDepth = other.mDrawDepth;
 }
 
 GlRenderPass::~GlRenderPass()
@@ -61,7 +51,89 @@ GlRenderPass::~GlRenderPass()
     mTasks.clear();
 }
 
+Matrix GlRenderPass::getViewMatrix(const GlGeometry& geometry, RenderUpdateFlag flag) const
+{
+    // Strokes are stored in local coordinates, fills in world coordinates.
+    if ((flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke)) return mViewMatrix * geometry.matrix;
+    return mViewMatrix;
+}
+
 void GlRenderPass::addRenderTask(GlRenderTask* task)
 {
+    mTasks.push(task);
+}
+
+void GlRenderPass::addSolid(const GlGeometry& geometry, const RenderColor& color, BlendMethod blend, int32_t depth, const RenderRegion& bounds, const RenderRegion& viewport)
+{
+    GpuBatch batch;
+    batch.type = GpuBatch::Solid;
+    batch.blend = blend;
+    batch.viewport = viewport;
+    addBatch(batch, {&geometry, color}, depth, bounds);
+}
+
+void GlRenderPass::addImage(const GlImage& image, BlendMethod blend, int32_t depth, const RenderRegion& bounds)
+{
+    GpuBatch batch;
+    batch.type = GpuBatch::Image;
+    batch.blend = blend;
+    batch.viewport = getViewport();
+    batch.resource = image.texId;
+    addBatch(batch, {&image.geometry, {0, 0, 0, static_cast<uint8_t>(image.opacity)}}, depth, bounds);
+}
+
+void GlRenderPass::addBatch(GpuBatch& batch, const GlBatchTask::Item& item, int32_t depth, const RenderRegion& bounds)
+{
+    batch.vertexCount = item.geometry->fill.vertex.count;
+    batch.indexCount = item.geometry->fill.index.count;
+
+    GlBatchTask* task;
+    if (auto slot = mScheduler.schedule(mTasks.count, batch, bounds)) {
+        task = static_cast<GlBatchTask*>(mTasks[slot->index]);
+        task->append(item, *slot);
+    } else {
+        auto program = mPrograms[batch.type == GpuBatch::Image ? GlPrograms::Image : GlPrograms::Color];
+        task = new GlBatchTask(program, batch, item);
+        task->setViewMatrix(mViewMatrix);
+        task->viewport = bounds;
+        if (batch.type == GpuBatch::Image) task->bindImage(static_cast<GLuint>(batch.resource), item.color.a);
+        mTasks.push(task);
+    }
+    task->setDrawDepth(depth);
+}
+
+void GlRenderPass::addPrimitive(const GlShape& shape, RenderUpdateFlag flag, GlStencilMode mode, GlStencilCoverTask::Item& item)
+{
+    item.viewMatrix = getViewMatrix(shape.geometry, flag);
+    if (item.cover) {
+        item.cover->setViewMatrix(item.viewMatrix);
+        item.cover->setDrawDepth(item.drawDepth);
+        item.cover->setViewport(item.viewport);
+    }
+
+    auto clipped = !shape.clips.empty();
+    if (mode == GlStencilMode::None) {
+        shape.geometry.draw(item.cover, &mGpuBuffer, flag);
+        if (!clipped) mScheduler.schedule(mTasks.count, {}, item.viewport);
+        mTasks.push(item.cover);
+        return;
+    }
+
+    if (!clipped) {
+        GpuBatch batch;
+        batch.type = GpuBatch::Stencil;
+        batch.mode = static_cast<uint8_t>(mode);
+        batch.vertexCount = item.stencilBuffer->vertex.count;
+        batch.indexCount = item.stencilBuffer->index.count;
+        batch.viewport = getViewport();
+        if (auto slot = mScheduler.schedule(mTasks.count, batch, item.viewport)) {
+            static_cast<GlStencilCoverTask*>(mTasks[slot->index])->items.push(item);
+            return;
+        }
+    }
+
+    auto task = new GlStencilCoverTask(mPrograms[GlPrograms::Stencil], mPrograms[GlPrograms::Color], mode);
+    if (clipped) task->stage(mGpuBuffer, &item, 1);
+    else task->items.push(item);
     mTasks.push(task);
 }

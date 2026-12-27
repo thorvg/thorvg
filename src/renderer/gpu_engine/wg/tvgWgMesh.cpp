@@ -43,8 +43,7 @@ void WgMesh::bbox(const Point pmin, const Point pmax)
     memcpy(ibuffer.data, idata, sizeof(idata));
 }
 
-
-void WgMesh::imageBox(float w, float h, const Matrix& transform)
+BBox WgMesh::imageBox(float w, float h, const Matrix& transform)
 {
     const Point p0 = Point{0.0f, 0.0f} * transform;
     const Point p1 = Point{w,    0.0f} * transform;
@@ -65,6 +64,7 @@ void WgMesh::imageBox(float w, float h, const Matrix& transform)
     ibuffer.reserve(6);
     ibuffer.count = 6;
     memcpy(ibuffer.data, idata, sizeof(idata));
+    return {tvg::min(tvg::min(p0, p1), tvg::min(p2, p3)), tvg::max(tvg::max(p0, p1), tvg::max(p2, p3))};
 }
 
 
