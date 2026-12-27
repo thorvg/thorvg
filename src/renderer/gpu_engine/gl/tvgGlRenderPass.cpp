@@ -69,6 +69,7 @@ void GlRenderPass::addSolid(const GlGeometry& geometry, const RenderColor& color
     batch.type = GpuBatch::Solid;
     batch.blend = blend;
     batch.viewport = viewport;
+    batch.partialResolve = !gpuNativeBlend(blend);
     addBatch(batch, {&geometry, color}, depth, bounds);
 }
 
@@ -92,8 +93,10 @@ void GlRenderPass::addBatch(GpuBatch& batch, const GlBatchTask::Item& item, int3
         task = static_cast<GlBatchTask*>(mTasks[slot->index]);
         task->append(item, *slot);
     } else {
-        auto program = mPrograms[batch.type == GpuBatch::Image ? GlPrograms::Image : GlPrograms::Color];
+        auto type = batch.type == GpuBatch::Image ? GlPrograms::Image : GlPrograms::Color;
+        auto program = batch.partialResolve ? mPrograms.blend(batch.blend, GlBlendSource::Solid) : mPrograms[type];
         task = new GlBatchTask(program, batch, item);
+        if (batch.partialResolve) task->backdrop = getTextureId();
         task->setViewMatrix(mViewMatrix);
         task->viewport = bounds;
         if (batch.type == GpuBatch::Image) task->bindImage(static_cast<GLuint>(batch.resource), item.color.a);
@@ -125,6 +128,7 @@ void GlRenderPass::addPrimitive(const GlShape& shape, RenderUpdateFlag flag, GlS
         batch.mode = static_cast<uint8_t>(mode);
         batch.vertexCount = item.stencilBuffer->vertex.count;
         batch.indexCount = item.stencilBuffer->index.count;
+        batch.partialResolve = item.cover && item.cover->backdrop;
         batch.viewport = getViewport();
         if (auto slot = mScheduler.schedule(mTasks.count, batch, item.viewport)) {
             static_cast<GlStencilCoverTask*>(mTasks[slot->index])->items.push(item);

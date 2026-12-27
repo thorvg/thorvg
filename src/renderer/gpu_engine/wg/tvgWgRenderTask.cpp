@@ -26,7 +26,8 @@
 // WgBatchTask
 //***********************************************************************
 
-WgBatchTask::WgBatchTask(WgShape* first) : shapes{2}
+WgBatchTask::WgBatchTask(WgShape* first, BlendMethod blendMethod) :
+    shapes{2}, blendMethod(blendMethod)
 {
     shapes.push(first);
 }
@@ -49,10 +50,10 @@ void WgBatchTask::stage(WgCompositor& compositor)
     compositor.requestShapeBatch(shapes, range);
 }
 
-void WgBatchTask::run(WgContext&, WgCompositor& compositor)
+void WgBatchTask::run(WgContext& context, WgCompositor& compositor)
 {
     if (range.cover.indexCount) compositor.renderStencilBatch(shapes, range);
-    else compositor.renderSolidBatch(range);
+    else compositor.renderSolidBatch(context, range, blendMethod);
 }
 
 //***********************************************************************
@@ -126,12 +127,12 @@ void WgSceneTask::add(WgShape* shape, BlendMethod blend, GpuBatchScheduler& sche
 
     GpuBatch batch;
     batch.blend = blend;
-    if (blend == BlendMethod::Normal && fill.setting.valid && !fill.mesh.ibuffer.empty()) {
+    if (fill.setting.valid && !fill.mesh.ibuffer.empty() && (!hasStroke || blend == BlendMethod::Normal)) {
         if (shape->convex && fill.setting.fillType == WgRenderSettingsType::Solid) {
             batch.type = GpuBatch::Solid;
             batch.vertexCount = fill.mesh.vbuffer.count;
             batch.indexCount = fill.mesh.ibuffer.count;
-        } else if (!shape->convex && !hasStroke) {
+        } else if (!shape->convex && !hasStroke && blend == BlendMethod::Normal) {
             batch.type = GpuBatch::Stencil;
             batch.mode = static_cast<uint8_t>(shape->fillRule);
             batch.vertexCount = fill.mesh.vbuffer.count + shape->bboxMesh.vbuffer.count;
@@ -181,7 +182,7 @@ void WgSceneTask::add(WgPaint* paint, GpuBatch& batch, GpuBatchScheduler& schedu
     if (slot->count == 2) {
         auto first = static_cast<WgPaintTask*>(child);
         if (batch.type == GpuBatch::Image) child = new WgImageBatchTask(static_cast<WgImage*>(first->renderPaint));
-        else child = new WgBatchTask(static_cast<WgShape*>(first->renderPaint));
+        else child = new WgBatchTask(static_cast<WgShape*>(first->renderPaint), batch.blend);
         delete first;
     }
 
@@ -217,7 +218,7 @@ void WgSceneTask::run(WgContext& context, WgCompositor& compositor)
 
     // scene blending
     if (compose->method == MaskMethod::None) {
-        compositor.beginRenderPassMS(context, dstScene->targetState, false);
+        compositor.beginRenderPassMS(context, dstScene->targetState, false, !gpuNativeBlend(compose->blend));
         compositor.renderScene(context, targetState.target, compose, composeMesh);
         // scene composition (for scenes, that have a handle to mask)
     } else if (maskScene) {

@@ -44,7 +44,6 @@ static const char* const UNIFORM_BLOCK_NAMES[] = {
     "Viewport",
     "DropShadow",
     "Params",
-    "BlendRegion",
     "GradientInfo",
     "ColorInfo",
 };

@@ -581,10 +581,6 @@ const char* BLIT_FRAG_SHADER = TVG_COMPOSE_SHADER(
 // - Image/Scene: SW uses blender(unpremul(src), dst), then interpolates by src alpha/opacity.
 //   Keep unpremultiplied source + postProcess mix for these headers.
 const char* BLEND_SHAPE_SOLID_FRAG_HEADER = R"(
-layout(std140) uniform BlendRegion {
-    vec4 region;
-} uBlendRegion;
-
 uniform sampler2D uDstTexture;
 
 in vec4 vColor;
@@ -595,9 +591,8 @@ struct FragData { vec3 Sc; float Sa; float So; vec3 Dc; float Da; };
 FragData d;
 
 void getFragData() {
-    vec2 uv = (gl_FragCoord.xy - uBlendRegion.region.xy) / uBlendRegion.region.zw;
     vec4 colorSrc = vColor;
-    vec4 colorDst = texture(uDstTexture, uv);
+    vec4 colorDst = texelFetch(uDstTexture, ivec2(gl_FragCoord.xy), 0);
     d.Sc = colorSrc.rgb * colorSrc.a;
     d.Sa = colorSrc.a;
     d.So = 1.0;
@@ -611,10 +606,6 @@ vec4 postProcess(vec4 R) { return R; }
 // Gradients use W3C blending on straight colors, followed by source-over compositing.
 // Da = 1 makes the shared blend functions return B(Cb, Cs) without backdrop weighting.
 const char* BLEND_SHAPE_GRADIENT_FRAG_HEADER = R"(
-layout(std140) uniform BlendRegion {
-    vec4 region;
-} uBlendRegion;
-
 uniform sampler2D uDstTexture;
 
 out vec4 FragColor;
@@ -626,8 +617,7 @@ vec4 src, dst;
 
 void getFragData() {
     src = gradientColor(vPos);
-    vec2 uv = (gl_FragCoord.xy - uBlendRegion.region.xy) / uBlendRegion.region.zw;
-    dst = texture(uDstTexture, uv);
+    dst = texelFetch(uDstTexture, ivec2(gl_FragCoord.xy), 0);
 
     d.Sc = src.rgb;
     d.Dc = dst.rgb;
@@ -642,11 +632,6 @@ vec4 postProcess(vec4 R) {
 }
 )";
 
-// GL keeps a viewport-sized dst copy, so src/dst can share vUV.
-// GLES/WebGL must keep a full resolved dst copy because MSAA resolve/blit is only valid for the
-// full buffer there; down-blitting into a smaller FBO would add another full copy pass. Rebuild
-// dst UV from gl_FragCoord + BlendRegion instead of reusing vUV.
-#if defined(THORVG_GL_TARGET_GL)
 const char* BLEND_IMAGE_FRAG_HEADER = R"(
 uniform sampler2D uSrcTexture;
 uniform sampler2D uDstTexture;
@@ -661,7 +646,7 @@ FragData d;
 void getFragData() {
     // get source data
     vec4 colorSrc = texture(uSrcTexture, vUV);
-    vec4 colorDst = texture(uDstTexture, vUV);
+    vec4 colorDst = texelFetch(uDstTexture, ivec2(gl_FragCoord.xy), 0);
     // fill fragment data
     d.Sc = colorSrc.rgb;
     d.Sa = colorSrc.a;
@@ -691,7 +676,7 @@ FragData d;
 void getFragData() {
     // get source data
     vec4 colorSrc = texture(uSrcTexture, vUV);
-    vec4 colorDst = texture(uDstTexture, vUV);
+    vec4 colorDst = texelFetch(uDstTexture, ivec2(gl_FragCoord.xy), 0);
     // fill fragment data
     d.Sc = colorSrc.rgb;
     d.Sa = colorSrc.a;
@@ -703,75 +688,6 @@ void getFragData() {
 
 vec4 postProcess(vec4 R) { return mix(vec4(d.Dc, d.Da), R, d.Sa * d.So); }
 )";
-#else
-const char* BLEND_IMAGE_FRAG_HEADER = R"(
-layout(std140) uniform BlendRegion {
-    vec4 region;
-} uBlendRegion;
-
-uniform sampler2D uSrcTexture;
-uniform sampler2D uDstTexture;
-
-in vec2 vUV;
-out vec4 FragColor;
-
-vec3 One = vec3(1.0, 1.0, 1.0);
-struct FragData { vec3 Sc; float Sa; float So; vec3 Dc; float Da; };
-FragData d;
-
-void getFragData() {
-    // get source data
-    vec4 colorSrc = texture(uSrcTexture, vUV);
-    vec2 uvDst = (gl_FragCoord.xy - uBlendRegion.region.xy) / uBlendRegion.region.zw;
-    vec4 colorDst = texture(uDstTexture, uvDst);
-    // fill fragment data
-    d.Sc = colorSrc.rgb;
-    d.Sa = colorSrc.a;
-    d.So = 1.0;
-    d.Dc = colorDst.rgb;
-    d.Da = colorDst.a;
-    if (d.Sa > 0.0) { d.Sc = d.Sc / d.Sa; }
-}
-
-vec4 postProcess(vec4 R) { return mix(vec4(d.Dc, d.Da), R, d.Sa * d.So); }
-)";
-
-const char* BLEND_SCENE_FRAG_HEADER = R"(
-layout(std140) uniform ColorInfo {
-    ivec4 params;
-} uColorInfo;
-
-layout(std140) uniform BlendRegion {
-    vec4 region;
-} uBlendRegion;
-
-uniform sampler2D uSrcTexture;
-uniform sampler2D uDstTexture;
-
-in vec2 vUV;
-out vec4 FragColor;
-
-vec3 One = vec3(1.0, 1.0, 1.0);
-struct FragData { vec3 Sc; float Sa; float So; vec3 Dc; float Da; };
-FragData d;
-
-void getFragData() {
-    // get source data
-    vec4 colorSrc = texture(uSrcTexture, vUV);
-    vec2 uvDst = (gl_FragCoord.xy - uBlendRegion.region.xy) / uBlendRegion.region.zw;
-    vec4 colorDst = texture(uDstTexture, uvDst);
-    // fill fragment data
-    d.Sc = colorSrc.rgb;
-    d.Sa = colorSrc.a;
-    d.So = float(uColorInfo.params.x) / 255.0;
-    d.Dc = colorDst.rgb;
-    d.Da = colorDst.a;
-    if (d.Sa > 0.0) {d.Sc = d.Sc / d.Sa; }
-}
-
-vec4 postProcess(vec4 R) { return mix(vec4(d.Dc, d.Da), R, d.Sa * d.So); }
-)";
-#endif
 
 // Keep the target luminance when clipping to avoid cancellation at black and white.
 const char* BLEND_FRAG_LUM_HELPER = R"(

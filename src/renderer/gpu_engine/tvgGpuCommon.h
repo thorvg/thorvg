@@ -119,6 +119,13 @@ static inline bool gpuNativeBlend(BlendMethod method)
     return method == BlendMethod::Normal || method == BlendMethod::Screen || method == BlendMethod::Exclusion || method == BlendMethod::Add;
 }
 
+// Estimate the cost of a partial MSAA resolve in pixels. Budget 1 MiB of
+// RGBA8 output for each saved blit to avoid resolving large empty gaps.
+static inline uint64_t gpuResolveCost(const RenderRegion& region)
+{
+    return static_cast<uint64_t>(region.w()) * region.h() + 512 * 512;
+}
+
 void* gpuReserve(Array<uint8_t>& buffer, uint32_t size, uint32_t& offset);
 uint32_t gpuPush(Array<uint8_t>& buffer, const void* data, uint32_t size);
 void gpuAppendMesh(const Array<Point>& points, const Array<uint32_t>& indices, Point*& dstPoints, uint32_t*& dstIndices, uint32_t base);
@@ -139,13 +146,15 @@ struct GpuBatch
     uint8_t opacity = 255;
     uint32_t vertexCount = 0;
     uint32_t indexCount = 0;
+    bool partialResolve = false;
     uintptr_t resource = 0;
     RenderRegion viewport = {};
 
     bool compatible(const GpuBatch& rhs) const;
 };
 
-// Track actual draw bounds, including gaps inside their union.
+// Track actual draw bounds, including gaps inside their union. The scheduler
+// and blend backdrops both need conservative, bounded overlap tests.
 struct GpuBatchBounds
 {
     RenderRegion region = {};

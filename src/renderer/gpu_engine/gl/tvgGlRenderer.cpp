@@ -202,40 +202,13 @@ static bool _preparePrimitive(GlStencilCoverTask::Item& item, const GlGeometry& 
     return true;
 }
 
-GlRenderTask* GlRenderer::createPrimitiveTask(GlPrograms::Type type, GlBlendSource source, const RenderRegion& viewRegion, GlRenderTarget*& dstCopyFbo)
+GlRenderTask* GlRenderer::createPrimitiveTask(GlPrograms::Type type, GlBlendSource source)
 {
-    dstCopyFbo = nullptr;
-
     if (gpuNativeBlend(mBlendMethod)) return new GlRenderTask(mPrograms[type], mBlendMethod);
 
-    if (mBlendPool.empty()) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
-#if defined(THORVG_GL_TARGET_GL)
-    dstCopyFbo = mBlendPool[0]->getRenderTarget(viewRegion);
-#else  // TODO: create partial buffer when MSAA is disabled
-    dstCopyFbo = mBlendPool[0]->getRenderTarget(currentPass()->getViewport());
-#endif
-
-    auto program = mPrograms.blend(mBlendMethod, source);
-    return new GlDirectBlendTask(program, currentPass()->fbo, dstCopyFbo, viewRegion);
-}
-
-void GlRenderer::bindBlendTarget(GlRenderTask* task, const GlRenderTarget* dstCopyFbo, const RenderRegion& viewRegion, uint32_t binding)
-{
-    if (!dstCopyFbo) return;
-
-#if defined(THORVG_GL_TARGET_GL)
-    float region[] = {float(viewRegion.sx()), float(viewRegion.sy()), float(dstCopyFbo->width), float(dstCopyFbo->height)};
-#else  // TODO: create partial buffer when MSAA is disabled
-    float region[] = {0.0f, 0.0f, float(dstCopyFbo->width), float(dstCopyFbo->height)};
-#endif
-    task->addBindResource(GlBindingResource{
-        binding,
-        GlShaderUniformBlock::BlendRegion,
-        mGpuBuffer.getBufferId(),
-        mGpuBuffer.push(region, 4 * sizeof(float), true),
-        4 * sizeof(float),
-    });
-    task->addBindResource(GlBindingResource{0, dstCopyFbo->colorTex, GlShaderUniform::DestinationTexture});
+    auto task = new GlRenderTask(mPrograms.blend(mBlendMethod, source), mBlendMethod);
+    task->backdrop = currentPass()->getTextureId();
+    return task;
 }
 
 void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdateFlag flag, int32_t depth)
@@ -248,8 +221,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
 
     auto stencilMode = shape.geometry.stencilMode(flag);
     auto a = MULTIPLY(c.a, shape.opacity);
-    auto native = gpuNativeBlend(mBlendMethod);
-    if (!stroke && native && stencilMode == GlStencilMode::None && shape.clips.empty()) {
+    if (!stroke && stencilMode == GlStencilMode::None && shape.clips.empty()) {
         currentPass()->addSolid(shape.geometry, {c.r, c.g, c.b, a}, mBlendMethod, depth, item.viewport, item.viewBounds);
         return;
     }
@@ -266,14 +238,13 @@ void GlRenderer::drawPrimitive(GlShape& shape, const RenderColor& c, RenderUpdat
 
     // Repeated fragments can safely overwrite a result computed from the
     // same backdrop. Native blends need stencil coverage for overlapping strokes.
+    auto native = gpuNativeBlend(mBlendMethod);
     if (stroke && (!native || (mBlendMethod == BlendMethod::Normal && a == 255))) {
         stencilMode = GlStencilMode::None;
     }
 
     if (stencilMode == GlStencilMode::None || !native) {
-        GlRenderTarget* dstCopyFbo = nullptr;
-        item.cover = createPrimitiveTask(GlPrograms::Color, GlBlendSource::Solid, item.viewport, dstCopyFbo);
-        bindBlendTarget(item.cover, dstCopyFbo, item.viewport, 2);
+        item.cover = createPrimitiveTask(GlPrograms::Color, GlBlendSource::Solid);
         if (stencilMode == GlStencilMode::None) item.cover->setVertexColor(item.color);
     }
 
@@ -324,8 +295,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const Fill* fill, RenderUpdateFla
         blendSource = GlBlendSource::ConicGradient;
     } else return;
 
-    GlRenderTarget* dstCopyFbo = nullptr;
-    auto task = createPrimitiveTask(taskType, blendSource, item.viewport, dstCopyFbo);
+    auto task = createPrimitiveTask(taskType, blendSource);
     item.cover = task;
 
     float invMat3[GL_MAT3_STD140_SIZE];
@@ -396,8 +366,7 @@ void GlRenderer::drawPrimitive(GlShape& shape, const Fill* fill, RenderUpdateFla
     });
 
     auto stencilMode = shape.geometry.stencilMode(flag);
-    bindBlendTarget(task, dstCopyFbo, item.viewport, 3);
-    if (stroke && (dstCopyFbo || (mBlendMethod == BlendMethod::Normal && opaque))) stencilMode = GlStencilMode::None;
+    if (stroke && (task->backdrop || (mBlendMethod == BlendMethod::Normal && opaque))) stencilMode = GlStencilMode::None;
     currentPass()->addPrimitive(shape, flag, stencilMode, item);
 }
 
@@ -454,68 +423,35 @@ GlRenderPass* GlRenderer::currentPass()
     return mRenderPassStack.last();
 }
 
-
-bool GlRenderer::beginComplexBlending(const RenderRegion& vp, RenderRegion bounds)
+void GlRenderer::blendImage(GlRenderTask* image, const RenderRegion& bounds)
 {
-    if (gpuNativeBlend(mBlendMethod) || vp.invalid()) return false;
-
-    bounds.intersect(vp);
-    if (bounds.invalid()) return false;
-
     if (mBlendPool.empty()) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
 
-    auto blendFbo = mBlendPool[0]->getRenderTarget(bounds);
+    GlRenderPass source(mBlendPool[0]->getRenderTarget(bounds), mPrograms, mGpuBuffer, mScheduler);
+    image->setViewMatrix(source.getViewMatrix());
+    image->setDrawDepth(source.nextDrawDepth());
+    image->viewport = {0, 0, bounds.sw(), bounds.sh()};
+    source.addRenderTask(image);
 
-    mRenderPassStack.push(new GlRenderPass(blendFbo, mPrograms, mGpuBuffer, mScheduler));
-
-    return true;
-}
-
-void GlRenderer::endBlendingCompose(GlRenderTask* stencilTask)
-{
-    auto blendPass = mRenderPassStack.pick();
-    blendPass->setDrawDepth(currentPass()->nextDrawDepth());
-
-    auto composeTask = blendPass->endRenderPass<GlComposeTask>(nullptr, currentPass()->getFboId());
-
-    const auto& vp = blendPass->getViewport();
-    if (mBlendPool.count < 2) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
-#if defined(THORVG_GL_TARGET_GL)
-    auto dstCopyFbo = mBlendPool[1]->getRenderTarget(vp);
-#else // TODO: create partial buffer when MSAA is disabled        
-    auto dstCopyFbo = mBlendPool[1]->getRenderTarget(currentPass()->getViewport());
-#endif
-
-    auto x = vp.sx();
-    auto y = currentPass()->getViewport().sh() - vp.sy() - vp.sh();
-    stencilTask->setViewport({x, y, x + vp.sw(), y + vp.sh()});
-
-    stencilTask->setDrawDepth(currentPass()->nextDrawDepth());
-    stencilTask->setViewMatrix(currentPass()->getViewMatrix());
+    // The stencil uses the same positions and indices in the parent view.
+    auto pass = currentPass();
+    auto stencil = new GlRenderTask(mPrograms[GlPrograms::Stencil]);
+    stencil->addVertexLayout(image->vertexLayout.first());
+    stencil->setDrawRange(image->indexOffset, image->indexCnt);
+    stencil->setViewMatrix(pass->getViewMatrix());
+    stencil->setDrawDepth(pass->nextDrawDepth());
+    stencil->viewport = _viewportRegion(pass->getViewport(), bounds);
 
     auto program = mPrograms.blend(mBlendMethod, GlBlendSource::Image);
-    auto task = new GlComplexBlendTask(program, currentPass()->fbo, dstCopyFbo, stencilTask, composeTask);
-    prepareCmpTask(task, vp, blendPass->getFboWidth(), blendPass->getFboHeight());
-    task->setDrawDepth(currentPass()->nextDrawDepth());
-
-#if defined(THORVG_GL_TARGET_GLES)
-    float region[] = {0.0f, 0.0f, float(dstCopyFbo->width), float(dstCopyFbo->height)};
-    task->addBindResource(GlBindingResource{
-        0,
-        GlShaderUniformBlock::BlendRegion,
-        mGpuBuffer.getBufferId(),
-        mGpuBuffer.push(region, 4 * sizeof(float), true),
-        4 * sizeof(float),
-    });
-#endif
-
-    // src and dst texture
-    task->addBindResource(GlBindingResource{1, blendPass->fbo->colorTex, GlShaderUniform::SourceTexture});
-    task->addBindResource(GlBindingResource{2, dstCopyFbo->colorTex, GlShaderUniform::DestinationTexture});
-
-    currentPass()->addRenderTask(task);
-
-    delete(blendPass);
+    auto task = source.endRenderPass<GlComplexBlendTask>(program, pass->getFboId());
+    task->stencilTask = stencil;
+    task->blendMethod = mBlendMethod;
+    task->backdrop = pass->getTextureId();
+    task->setParentSize(pass->getViewport().w(), pass->getViewport().h());
+    prepareCmpTask(task, bounds, source.getFboWidth(), source.getFboHeight());
+    task->setDrawDepth(pass->nextDrawDepth());
+    task->addBindResource({0, source.getTextureId(), GlShaderUniform::SourceTexture});
+    pass->addRenderTask(task);
 }
 
 
@@ -626,60 +562,27 @@ void GlRenderer::endRenderPass(RenderCompositor* cmp)
         }
         delete(selfPass);
         delete(maskPass);
-    } else if (!gpuNativeBlend(glCmp->blendMethod)) {
-        auto renderPass = mRenderPassStack.pick();
-        if (!renderPass->isEmpty()) {
-            if (mBlendPool.count < 1) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
-            if (mBlendPool.count < 2) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
-#if defined(THORVG_GL_TARGET_GL)
-            auto dstCopyFbo = mBlendPool[1]->getRenderTarget(renderPass->getViewport());
-#else // TODO: create partial buffer when MSAA is disabled
-            auto dstCopyFbo = mBlendPool[1]->getRenderTarget(currentPass()->getViewport());
-#endif
-            uint32_t info[4] = {cmp->opacity, 0, 0, 0};
-
-            auto program = mPrograms.blend(glCmp->blendMethod, GlBlendSource::Scene);
-            auto task = renderPass->endRenderPass<GlSceneBlendTask>(program, currentPass()->getFboId());
-            task->srcFbo = currentPass()->fbo;
-            task->dstCopyFbo = dstCopyFbo;
-            task->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
-            prepareCmpTask(task, glCmp->bbox, renderPass->getFboWidth(), renderPass->getFboHeight());
-            task->setDrawDepth(currentPass()->nextDrawDepth());
-#if defined(THORVG_GL_TARGET_GLES)
-            float region[] = {0.0f, 0.0f, float(dstCopyFbo->width), float(dstCopyFbo->height)};
-            task->addBindResource(GlBindingResource{
-                1,
-                GlShaderUniformBlock::BlendRegion,
-                mGpuBuffer.getBufferId(),
-                mGpuBuffer.push(region, 4 * sizeof(float), true),
-                4 * sizeof(float),
-            });
-#endif
-            // info
-            task->addBindResource(GlBindingResource{0, GlShaderUniformBlock::ColorInfo, mGpuBuffer.getBufferId(), mGpuBuffer.push(info, sizeof(info), true), sizeof(info)});
-            // textures
-            task->addBindResource(GlBindingResource{0, renderPass->getTextureId(), GlShaderUniform::SourceTexture});
-            task->addBindResource(GlBindingResource{1, dstCopyFbo->colorTex, GlShaderUniform::DestinationTexture});
-            task->setParentSize(currentPass()->getViewport().w(), currentPass()->getViewport().h());
-            currentPass()->addRenderTask(std::move(task));
-        }
-        delete(renderPass);
     } else {
         auto renderPass = mRenderPassStack.pick();
         if (!renderPass->isEmpty()) {
-            auto task = renderPass->endRenderPass<GlDrawBlitTask>(mPrograms[GlPrograms::Image], currentPass()->getFboId());
+            auto native = gpuNativeBlend(glCmp->blendMethod);
+            auto program = native ? mPrograms[GlPrograms::Image] : mPrograms.blend(glCmp->blendMethod, GlBlendSource::Scene);
+            auto task = renderPass->endRenderPass<GlDrawBlitTask>(program, currentPass()->getFboId());
             task->blendMethod = glCmp->blendMethod;
             task->setRenderSize(glCmp->bbox.w(), glCmp->bbox.h());
             prepareCmpTask(task, glCmp->bbox, renderPass->getFboWidth(), renderPass->getFboHeight());
             task->setDrawDepth(currentPass()->nextDrawDepth());
-            task->setViewMatrix(tvg::identity());
 
-            task->imageOpacity = cmp->opacity;
-
-            // texture id
-            task->addBindResource(GlBindingResource{0, renderPass->getTextureId(), GlShaderUniform::Texture});
+            if (native) {
+                task->bindImage(renderPass->getTextureId(), cmp->opacity);
+            } else {
+                task->backdrop = currentPass()->getTextureId();
+                uint32_t info[4] = {cmp->opacity, 0, 0, 0};
+                task->addBindResource({0, GlShaderUniformBlock::ColorInfo, mGpuBuffer.getBufferId(), mGpuBuffer.push(info, sizeof(info), true), sizeof(info)});
+                task->addBindResource({0, renderPass->getTextureId(), GlShaderUniform::SourceTexture});
+            }
             task->setParentSize(currentPass()->getViewport().w(), currentPass()->getViewport().h());
-            currentPass()->addRenderTask(std::move(task));
+            currentPass()->addRenderTask(task);
         }
         delete(renderPass);
     }
@@ -938,50 +841,35 @@ bool GlRenderer::renderImage(void* data)
     auto image = static_cast<GlImage*>(data);
     if (!image) return false;
 
-    if (currentPass()->isEmpty()) return true;
+    auto pass = currentPass();
+    if (pass->isEmpty() || !image->geometry.drawable(RenderUpdateFlag::Image)) return true;
 
-    auto vp = currentPass()->getViewport();
-    auto bbox = image->geometry.viewport;
-    bbox.intersect(vp);
-    if (bbox.invalid()) return true;
-    if (!image->geometry.drawable(RenderUpdateFlag::Image)) return true;
-    if (_skipRender(image->clips)) return true;  // TODO: move this in prepare() stage?
+    auto& vp = pass->getViewport();
+    auto view = RenderRegion::intersect(image->geometry.viewport, vp);
+    if (view.invalid() || _skipRender(image->clips)) return true;
 
-    auto drawDepth = currentPass()->nextDrawDepth();
+    // Reserve the draw depth before clips write their depth masks.
+    auto depth = pass->nextDrawDepth();
+    if (!image->clips.empty()) drawClip(image->clips, view);
 
-    auto nativeBlend = gpuNativeBlend(mBlendMethod);
-    if (currentPass()->fbo == &mRootTarget && nativeBlend && image->clips.empty() && image->geometry.viewport == vp) {
-        auto bounds = RenderRegion::intersect(image->geometry.bounds(), bbox);
-        if (bounds.valid()) currentPass()->addImage(*image, mBlendMethod, drawDepth, _viewportRegion(vp, bounds));
+    auto bounds = RenderRegion::intersect(image->geometry.bounds(), view);
+    if (bounds.invalid()) return true;
+
+    auto native = gpuNativeBlend(mBlendMethod);
+    if (pass->fbo == &mRootTarget && native && image->clips.empty() && image->geometry.viewport == vp) {
+        pass->addImage(*image, mBlendMethod, depth, _viewportRegion(vp, bounds));
         return true;
     }
 
-    if (!image->clips.empty()) drawClip(image->clips, bbox);
-
-    auto task = new GlRenderTask(mPrograms[GlPrograms::Image], nativeBlend ? mBlendMethod : BlendMethod::Normal);
-    task->setDrawDepth(drawDepth);
+    auto task = new GlRenderTask(mPrograms[GlPrograms::Image], native ? mBlendMethod : BlendMethod::Normal);
     image->geometry.draw(task, &mGpuBuffer, RenderUpdateFlag::Image);
-
-    bool complexBlend = beginComplexBlending(bbox, image->geometry.bounds());
-    if (complexBlend) vp = currentPass()->getViewport();
-    task->setViewMatrix(currentPass()->getViewMatrix());
-
-    task->imageOpacity = image->opacity;
-
-    // texture id
-    task->addBindResource(GlBindingResource{0, image->texId, GlShaderUniform::Texture});
-
-    auto taskBounds = bbox;
-    taskBounds.intersect(vp);
-    task->setViewport(_viewportRegion(vp, taskBounds));
-
-    currentPass()->addRenderTask(task);
-
-    if (complexBlend) {
-        auto task = new GlRenderTask(mPrograms[GlPrograms::Stencil]);
-        image->geometry.draw(task, &mGpuBuffer, RenderUpdateFlag::Image);
-        endBlendingCompose(task);
-    }
+    task->bindImage(image->texId, static_cast<uint8_t>(image->opacity));
+    if (native) {
+        task->setViewMatrix(pass->getViewMatrix());
+        task->setDrawDepth(depth);
+        task->viewport = _viewportRegion(vp, view);
+        pass->addRenderTask(task);
+    } else blendImage(task, bounds);
 
     return true;
 }
