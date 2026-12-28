@@ -512,6 +512,43 @@ TEST_CASE("Lottie Expressions Thread Reuse", "[tvgLottie]")
     }
     REQUIRE(Initializer::term() == Result::Success);
 }
+
+TEST_CASE("Lottie Expressions Layer Transform", "[tvgLottie]")
+{
+    // A stroked line in a layer of the given scale, and the expressions of its width and rotation
+    auto lottie = [](const char* scale, const char* width, const char* rotation) {
+        return string(R"({"v":"5.7.0","fr":30,"ip":0,"op":30,"w":100,"h":100,"layers":[{"ty":4,"ind":1,"ip":0,"op":30,"st":0,"ks":{"o":{"a":0,"k":100},"p":{"a":0,"k":[50,50]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[)")
+            + scale + R"(]},"r":{"a":0,"k":0)" + rotation + R"(}},"shapes":[{"ty":"gr","it":[{"ty":"sh","ks":{"a":0,"k":{"i":[[0,0],[0,0]],"o":[[0,0],[0,0]],"v":[[-40,0],[40,0]],"c":false}}},{"ty":"st","c":{"a":0,"k":[1,0,0,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":)"
+            + width + R"(},"lc":1,"lj":1},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}]}]}]})";
+    };
+
+    REQUIRE(Initializer::init(0) == Result::Success);
+    {
+        auto draw = [](const string& json) {
+            vector<uint32_t> buffer(100 * 100);
+            auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+            REQUIRE(canvas->target(buffer.data(), 100, 100, 100, ColorSpace::ARGB8888) == Result::Success);
+            auto animation = unique_ptr<Animation>(Animation::gen());
+            REQUIRE(animation->picture()->load(json.c_str(), json.size(), "lottie+json", nullptr, true) == Result::Success);
+            REQUIRE(canvas->add(animation->picture()) == Result::Success);
+            REQUIRE(canvas->draw() == Result::Success);
+            REQUIRE(canvas->sync() == Result::Success);
+            return buffer;
+        };
+
+        auto expression = lottie("50,50", R"(1,"x":"var $bm_rt = transform.scale[0] * 0.4;")", "");
+        auto expected = draw(lottie("50,50", "20", ""));
+        REQUIRE(draw(expression) == expected);
+
+        // Another animation, which evaluates an expression of its own layer transform, comes in between
+        auto keep = unique_ptr<Animation>(Animation::gen());
+        auto other = lottie("10,10", "1", R"(,"x":"var $bm_rt = transform.rotation;")");
+        REQUIRE(keep->picture()->load(other.c_str(), other.size(), "lottie+json", nullptr, true) == Result::Success);
+        draw(other);
+        REQUIRE(draw(expression) == expected);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
 #endif
 
 #endif
