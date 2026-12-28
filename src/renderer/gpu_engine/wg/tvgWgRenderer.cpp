@@ -270,8 +270,8 @@ RenderData WgRenderer::prepare(const RenderShape& rshape, RenderData data, const
 
     // shape
     if (shape->shape.setting.valid) {
-        if (rshape.fill && (flags & (RenderUpdateFlag::Gradient | RenderUpdateFlag::Transform))) {
-            shape->shape.setting.update(mContext, rshape.fill, &transform, (flags & RenderUpdateFlag::Gradient));
+        if (rshape.fill) {
+            if (flags & (RenderUpdateFlag::Gradient | RenderUpdateFlag::Transform)) shape->shape.setting.update(mContext, rshape.fill, &transform, (flags & RenderUpdateFlag::Gradient));
         } else if (flags & (RenderUpdateFlag::Color | RenderUpdateFlag::Gradient)) {
             shape->shape.solid.color = rshape.color;
             shape->shape.setting.fillType = WgRenderSettingsType::Solid;
@@ -279,9 +279,9 @@ RenderData WgRenderer::prepare(const RenderShape& rshape, RenderData data, const
     }
     // stroke
     if (shape->stroke.setting.valid) {
-        if (rshape.strk->fill && flags & (RenderUpdateFlag::GradientStroke | RenderUpdateFlag::Transform)) {
-            shape->stroke.setting.update(mContext, rshape.strk->fill, nullptr, (flags & RenderUpdateFlag::GradientStroke));
-        } else if (flags & (RenderUpdateFlag::Stroke | RenderUpdateFlag::GradientStroke)) {
+        if (rshape.strk->fill) {
+            if (flags & (RenderUpdateFlag::GradientStroke | RenderUpdateFlag::Transform)) shape->stroke.setting.update(mContext, rshape.strk->fill, nullptr, (flags & RenderUpdateFlag::GradientStroke));
+        } else if (flags & (RenderUpdateFlag::Color | RenderUpdateFlag::Stroke | RenderUpdateFlag::GradientStroke)) {
             shape->stroke.solid.color = rshape.strk->color;
             shape->stroke.setting.fillType = WgRenderSettingsType::Solid;
         }
