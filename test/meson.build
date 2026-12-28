@@ -1,4 +1,4 @@
-test_compiler_flags = compiler_flags + ['-UTEST_DIR', '-DTEST_DIR="' + join_paths(meson.current_source_dir(), 'res') + '"']
+test_compiler_flags = compiler_flags + ['-DTEST_DIR="' + join_paths(meson.current_source_dir(), 'res') + '"']
 
 if lib_type == 'static'
     test_compiler_flags += ['-DTVG_STATIC']

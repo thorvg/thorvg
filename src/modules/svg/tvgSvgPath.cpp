@@ -33,7 +33,7 @@
 static bool _parseFlag(const char** content, float* flag)
 {
     if (**content != '0' && **content != '1') return false;
-    *flag = **content - '0';
+    *flag = float(**content - '0');
     *content = svgSkipWhiteSpaceAndComma(*content + 1);
     return true;
 }
