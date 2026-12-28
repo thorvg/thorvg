@@ -34,6 +34,10 @@ enum class GlShaderUniform : uint8_t
     DestinationTexture,
     MaskTexture,
     Texture,
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    CoverageTexture,
+    CoverageFloatTexture,
+#endif
     Count,
 };
 
@@ -46,6 +50,10 @@ enum class GlShaderUniformBlock : uint8_t
     BlendRegion,
     GradientInfo,
     ColorInfo,
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    TransformInfo,
+    CoverageInfo,
+#endif
     Count,
 };
 
@@ -90,6 +98,9 @@ struct GlPrograms
         RadialGradient,
         ConicGradient,
         Image,
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+        ClipImage,
+#endif
         Mask,
         Stencil = Mask + uint32_t(MaskMethod::Darken),
         Blit,

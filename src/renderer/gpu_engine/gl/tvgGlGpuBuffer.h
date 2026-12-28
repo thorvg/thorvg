@@ -45,6 +45,9 @@ struct GlStageBuffer
     uint32_t push(void* data, uint32_t size, bool alignGpuOffset = false);
     uint32_t pushAux(void* data, uint32_t size) { return push(mAuxBuffer, data, size); }
     uint32_t pushIndex(void* data, uint32_t size) { return push(mIndexBuffer, data, size); }
+#ifdef THORVG_ANALYTIC_AA_SUPPORT
+    void update(uint32_t offset, const void* data, uint32_t size) { memcpy(mStageBuffer.data + offset, data, size); }
+#endif
     bool flushToGPU(GlStateCache& state);
     void bind(GlStateCache& state);
     void unbind(GlStateCache& state);
