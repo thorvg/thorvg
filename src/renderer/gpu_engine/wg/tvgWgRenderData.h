@@ -73,6 +73,8 @@ struct WgRenderSettings
 
 struct WgPaint
 {
+    enum Part : uint8_t { Shape, Fill, Stroke, Image };
+
     RenderRegion viewport;
     Array<WgPaint*> clips;
 
@@ -81,12 +83,12 @@ struct WgPaint
     virtual RenderRegion region() = 0;
     virtual Type type() { return Type::Undefined; };
     void assign(const Array<RenderData>& clips);
-    RenderRegion clippedBounds();
+    RenderRegion clippedBounds(Part part);
 };
 
 struct WgShape : WgPaint, Task
 {
-    struct
+    struct Paint
     {
         WgRenderSettings setting;
         WgSolidFill solid;
@@ -94,13 +96,10 @@ struct WgShape : WgPaint, Task
         BBox bbox;
     } shape;
 
-    struct
+    struct : Paint
     {
-        WgRenderSettings setting;
-        WgSolidFill solid;
-        WgMesh mesh;
         WgMesh bboxMesh;
-        BBox bbox;
+        RenderRegion bounds;
     } stroke;
 
     const RenderShape* rshape;
@@ -116,6 +115,8 @@ struct WgShape : WgPaint, Task
     bool strokeFirst;
     bool strokeOverlapFree;
 
+    Paint& paint(bool isStroke) { return isStroke ? stroke : shape; }
+    bool directStroke() const;
     void expand(const BBox& bb);
     void update(const Matrix& transform, const RenderRegion& vport, ColorSpace cs, uint8_t opacity);
     void updateOpacity();
@@ -146,7 +147,6 @@ struct WgImage : WgPaint
     static const uint32_t indices[6];
 
     const RenderSurface* surface{};
-    WgRenderSettings setting;
     WGPUTexture texture{};
     WGPUBindGroup bindGroup{};
     Point vertices[4]{};
@@ -171,6 +171,8 @@ struct WgShapeBatchRange : WgGeometryRange
     WgGeometryRange cover{};
     size_t colorOffset{};
     RenderRegion viewport;
+    BlendMethod blend = BlendMethod::Normal;
+    bool stroke = false;
     bool solidOnly = true;
 };
 

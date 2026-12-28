@@ -36,19 +36,11 @@ struct WgRenderTask
 // task for single shape rendering
 struct WgPaintTask : WgRenderTask
 {
-    enum Part : uint8_t
-    {
-        Shape,
-        Fill,
-        Stroke,
-        Image
-    };
-
     WgPaint* renderPaint{};
     BlendMethod blendMethod{};
-    Part part;
+    WgPaint::Part part;
 
-    WgPaintTask(WgPaint* renderPaint, BlendMethod blendMethod, Part part) :
+    WgPaintTask(WgPaint* renderPaint, BlendMethod blendMethod, WgPaint::Part part) :
         renderPaint(renderPaint), blendMethod(blendMethod), part(part) {}
 
     // stage all resources used by this paint
@@ -73,6 +65,7 @@ struct WgImageBatchTask : WgRenderTask
     Array<WgImage*> images;
     WgGeometryRange range;
     RenderRegion viewport;
+    BlendMethod blend = BlendMethod::Normal;
 
     WgImageBatchTask(WgImage* first);
     void append(WgImage* image, const GpuBatchScheduler::Slot& slot);
@@ -103,7 +96,7 @@ struct WgSceneTask : WgRenderTask
     void run(WgContext& context, WgCompositor& compositor) override;
 
 private:
-    void add(WgPaint* paint, GpuBatch& batch, GpuBatchScheduler& scheduler, WgPaintTask::Part part);
+    void add(WgPaint* paint, GpuBatch& batch, GpuBatchScheduler& scheduler, WgPaint::Part part);
     void runChildren(WgContext& context, WgCompositor& compositor);
     void runEffect(WgContext& context, WgCompositor& compositor, const RenderEffect* effect);
 };

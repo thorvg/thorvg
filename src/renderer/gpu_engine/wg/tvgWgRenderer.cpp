@@ -305,7 +305,7 @@ RenderData WgRenderer::prepare(RenderSurface* surface, RenderData data, const Ma
 
     // update paint settings
     image->viewport = vport;
-    image->opacity = image->setting.update(surface->cs, opacity);
+    image->opacity = opacity;
 
     if (flags & (RenderUpdateFlag::Transform | RenderUpdateFlag::Image)) image->update(surface, transform);
 

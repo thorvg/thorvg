@@ -953,7 +953,11 @@ static constexpr uint32_t GPU_BATCH_COARSE_REGION_CAP = 128;
 
 bool GpuBatch::compatible(const GpuBatch& rhs) const
 {
-    if (type != rhs.type || blend != rhs.blend || mode != rhs.mode || opacity != rhs.opacity || resource != rhs.resource) return false;
+    if (type != rhs.type || blend != rhs.blend || mode != rhs.mode) return false;
+    if (type == Image && resource != rhs.resource) return false;
+    if (type == Stencil && transform != rhs.transform) {
+        if (!transform || !rhs.transform || memcmp(transform, rhs.transform, sizeof(Matrix))) return false;
+    }
     if (rhs.vertexCount > GPU_BATCH_VERTEX_MAX_COUNT - vertexCount || rhs.indexCount > GPU_BATCH_INDEX_MAX_COUNT - indexCount) return false;
     return viewport == rhs.viewport;
 }

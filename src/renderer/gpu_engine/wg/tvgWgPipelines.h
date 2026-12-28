@@ -45,14 +45,11 @@ struct WgPipelines
     WGPURenderPipeline linear{};
     WGPURenderPipeline conic{};
     WGPURenderPipeline solidConv{};          // convex geometry (no stencil)
-    WGPURenderPipeline solidBatch{};         // batched convex geometry (no stencil)
-    WGPURenderPipeline solidStencilBatch{};  // batched complex geometry cover
     WGPURenderPipeline radialConv{};         // convex geometry (no stencil)
     WGPURenderPipeline linearConv{};         // convex geometry (no stencil)
     WGPURenderPipeline conicConv{};          // convex geometry (no stencil)
     WGPURenderPipeline strokeClip[4]{};
     WGPURenderPipeline image{};
-    WGPURenderPipeline imageDirect{};  // image geometry (no stencil)
     WGPURenderPipeline scene{};
     // custom blend
     WGPURenderPipeline solidBlends[18]{};
@@ -75,6 +72,7 @@ struct WgPipelines
     WGPURenderPipeline effectTritone{};
     WGPURenderPipeline effectMotionBlur{};
 
+    WGPURenderPipeline batch(WgContext& context, GpuBatch::Type type, BlendMethod method);
     WGPURenderPipeline solidBlend(WgContext& context, BlendMethod method);
     WGPURenderPipeline radialBlend(WgContext& context, BlendMethod method);
     WGPURenderPipeline linearBlend(WgContext& context, BlendMethod method);
@@ -86,6 +84,8 @@ struct WgPipelines
     void release(WgContext& context);
 
 private:
+    WGPURenderPipeline batches[GpuBatch::Stencil + 1][4]{};
+
     // shaders helpers
     WGPUShaderModule shaderStencil{};
     WGPUShaderModule shaderDepth{};
@@ -135,6 +135,8 @@ private:
     void releaseGraphicHandles(WgContext& context);
     WGPUShaderModule createShaderModule(WGPUDevice device, const char* label, const char* code);
     WGPUPipelineLayout createPipelineLayout(WGPUDevice device, WGPUBindGroupLayout* bindGroupLayouts, const uint32_t bindGroupLayoutsCount);
+    WGPURenderPipeline createPaintPipeline(WgContext& context, const char* label, WGPUShaderModule shader, BlendMethod method,
+                                           WGPUPipelineLayout layout, WGPUVertexBufferLayout* buffers, uint32_t count, WGPUCompareFunction compare);
     WGPURenderPipeline createRenderPipeline(WGPUDevice device, const char* pipelineLabel, WGPUShaderModule shaderModule, const char* vsEntryPoint, const char* fsEntryPoint,
                                             WGPUPipelineLayout pipelineLayout, WGPUVertexBufferLayout* vertexBufferLayouts, const uint32_t vertexBufferLayoutsCount, WGPUColorWriteMask writeMask,
                                             WGPUTextureFormat colorTargetFormat, WGPUBlendState blendState, WGPUDepthStencilState depthStencilState, WGPUMultisampleState multisampleState);

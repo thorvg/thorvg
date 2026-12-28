@@ -137,10 +137,12 @@ struct GpuBatch
     Type type = Single;
     BlendMethod blend = BlendMethod::Normal;
     uint8_t mode = 0;
-    uint8_t opacity = 255;
     uint32_t vertexCount = 0;
     uint32_t indexCount = 0;
-    uintptr_t resource = 0;
+    union {
+        const Matrix* transform = nullptr;
+        uintptr_t resource;
+    };
     RenderRegion viewport = {};
 
     bool compatible(const GpuBatch& rhs) const;

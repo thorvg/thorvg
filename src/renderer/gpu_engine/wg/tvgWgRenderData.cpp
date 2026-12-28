@@ -111,13 +111,17 @@ void WgPaint::assign(const Array<RenderData>& clips)
     this->clips = *((Array<WgPaint*>*)&clips);
 }
 
-RenderRegion WgPaint::clippedBounds()
+RenderRegion WgPaint::clippedBounds(Part part)
 {
     BBox bbox;
-    if (type() == Type::Picture) {
+    if (part == Image) {
         auto& v = static_cast<WgImage*>(this)->vertices;
         bbox = {tvg::min(tvg::min(v[0], v[1]), tvg::min(v[2], v[3])), tvg::max(tvg::max(v[0], v[1]), tvg::max(v[2], v[3]))};
-    } else bbox = static_cast<WgShape*>(this)->bbox;
+    } else {
+        auto shape = static_cast<WgShape*>(this);
+        if (part == Stroke) return RenderRegion::intersect(shape->stroke.bounds, viewport);
+        bbox = part == Fill && shape->convex ? shape->shape.bbox : shape->bbox;
+    }
 
     if (!std::isfinite(bbox.min.x) || !std::isfinite(bbox.min.y) || !std::isfinite(bbox.max.x) || !std::isfinite(bbox.max.y)) return {};
 
@@ -133,6 +137,12 @@ RenderRegion WgPaint::clippedBounds()
 //***********************************************************************
 // WgShape
 //***********************************************************************
+
+bool WgShape::directStroke() const
+{
+    auto solid = stroke.setting.fillType == WgRenderSettingsType::Solid;
+    return strokeOverlapFree || (stroke.solid.opacity == 255 && (solid ? stroke.solid.color.a == 255 : stroke.setting.opaque));
+}
 
 void WgShape::expand(const BBox& bbox)
 {
@@ -222,8 +232,8 @@ void WgShape::run(TVG_UNUSED unsigned tid)
                 auto bbox = stroker.getBBox();
                 stroke.bbox = bbox;
                 stroke.bboxMesh.bbox(bbox.min, bbox.max);
-                auto strokeBounds = gpuTransformBounds(stroker.bounds(), transform);
-                expand({{(float)strokeBounds.xMin, (float)strokeBounds.yMin}, {(float)strokeBounds.xMax, (float)strokeBounds.yMax}});
+                stroke.bounds = gpuTransformBounds(stroker.bounds(), transform);
+                expand({{(float)stroke.bounds.xMin, (float)stroke.bounds.yMin}, {(float)stroke.bounds.xMax, (float)stroke.bounds.yMax}});
             }
         }
     }
@@ -291,10 +301,9 @@ void WgImage::reset()
     this->stamp = 0;
 }
 
-void WgImage::release(WgContext& context)
+void WgImage::release(WgContext&)
 {
     clips.clear();
-    setting.release(context);
     reset();
 }
 
@@ -423,16 +432,19 @@ void WgStageBufferGeometry::append(WgMesh* mesh)
 
 void WgStageBufferGeometry::appendImages(WgImage* const* images, uint32_t count, WgGeometryRange& range)
 {
-    const Point uv[] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
     range.vertexCount = count * 4;
     range.indexCount = count * 6;
-    auto vertices = static_cast<Point*>(gpuReserve(vbuffer, count * sizeof(uv) * 2, range.vertexOffset));
+    auto vertices = static_cast<Point*>(gpuReserve(vbuffer, range.vertexCount * (sizeof(Point) + sizeof(RenderColor)), range.vertexOffset));
     auto indices = static_cast<uint32_t*>(gpuReserve(ibuffer, range.indexCount * sizeof(uint32_t), range.indexOffset));
-    auto texCoords = vertices + range.vertexCount;
+    auto uv = reinterpret_cast<RenderColor*>(vertices + range.vertexCount);
     for (uint32_t i = 0; i < count; ++i) {
         auto base = i * 4;
-        memcpy(vertices + base, images[i]->vertices, sizeof(uv));
-        memcpy(texCoords + base, uv, sizeof(uv));
+        auto image = images[i];
+        memcpy(vertices + base, image->vertices, sizeof(image->vertices));
+        *uv++ = {0, 0, 0, image->opacity};
+        *uv++ = {255, 0, 0, image->opacity};
+        *uv++ = {255, 255, 0, image->opacity};
+        *uv++ = {0, 255, 0, image->opacity};
         for (auto index : WgImage::indices)
             *indices++ = base + index;
     }
