@@ -42,21 +42,19 @@ struct GlStageBuffer
     GlStageBuffer();
     ~GlStageBuffer();
 
-    uint32_t push(void* data, uint32_t size, bool alignGpuOffset = false);
-    uint32_t pushAux(void* data, uint32_t size) { return push(mAuxBuffer, data, size); }
-    uint32_t pushIndex(void* data, uint32_t size) { return push(mIndexBuffer, data, size); }
+    uint32_t push(const void* data, uint32_t size, bool alignGpuOffset = false);
+    uint32_t pushIndex(const void* data, uint32_t size) { return gpuPush(mIndexBuffer, data, size); }
     bool flushToGPU(GlStateCache& state);
     void bind(GlStateCache& state);
     void unbind(GlStateCache& state);
     GLuint getBufferId() { return mGpuBuffer.getBufferId(); }
     GLuint getAuxBufferId() { return mGpuAuxBuffer.getBufferId(); }
-    uint32_t reserveAux(uint32_t size, void** dst) { return reserve(mAuxBuffer, size, dst); }
-    uint32_t reserveIndex(uint32_t size, void** dst) { return reserve(mIndexBuffer, size, dst); }
+    Point* reserveVertex(uint32_t count, uint32_t& offset) { return static_cast<Point*>(gpuReserve(mStageBuffer, count * sizeof(Point), offset)); }
+    void* reserveAux(uint32_t size, uint32_t& offset) { return gpuReserve(mAuxBuffer, size, offset); }
+    uint32_t* reserveIndex(uint32_t count, uint32_t& offset) { return static_cast<uint32_t*>(gpuReserve(mIndexBuffer, count * sizeof(uint32_t), offset)); }
 
 private:
-    uint32_t push(Array<uint8_t>& buffer, const void* data, uint32_t size);
     void alignOffset(uint32_t size);
-    uint32_t reserve(Array<uint8_t>& buffer, uint32_t size, void** dst);
 
     GLuint mVao = 0;
     GlGpuBuffer mGpuBuffer;

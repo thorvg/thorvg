@@ -43,31 +43,6 @@ void WgMesh::bbox(const Point pmin, const Point pmax)
     memcpy(ibuffer.data, idata, sizeof(idata));
 }
 
-
-void WgMesh::imageBox(float w, float h, const Matrix& transform)
-{
-    const Point p0 = Point{0.0f, 0.0f} * transform;
-    const Point p1 = Point{w,    0.0f} * transform;
-    const Point p2 = Point{w,       h} * transform;
-    const Point p3 = Point{0.0f,    h} * transform;
-    const Point vdata[] = {p0, p1, p2, p3};
-    const float tdata[] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
-    const uint32_t idata[] = {0, 1, 2, 0, 2, 3};
-    // setup vertex data
-    vbuffer.reserve(4);
-    vbuffer.count = 4;
-    memcpy(vbuffer.data, vdata, sizeof(vdata));
-    // setup tex coords data
-    tbuffer.reserve(4);
-    tbuffer.count = 4;
-    memcpy(tbuffer.data, tdata, sizeof(tdata));
-    // setup indexes data
-    ibuffer.reserve(6);
-    ibuffer.count = 6;
-    memcpy(ibuffer.data, idata, sizeof(idata));
-}
-
-
 void WgMesh::blitBox()
 {
     const float vdata[] = {-1.0f, +1.0f, +1.0f, +1.0f, +1.0f, -1.0f, -1.0f, -1.0f};

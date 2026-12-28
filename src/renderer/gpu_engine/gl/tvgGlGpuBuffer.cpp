@@ -65,27 +65,10 @@ GlStageBuffer::~GlStageBuffer()
     glDeleteVertexArrays(1, &mVao);
 }
 
-uint32_t GlStageBuffer::reserve(Array<uint8_t>& buffer, uint32_t size, void** dst)
-{
-    auto offset = buffer.count;
-    if (buffer.reserved - offset < size) buffer.grow(max(size, buffer.reserved));
-    *dst = buffer.data + offset;
-    buffer.count += size;
-    return offset;
-}
-
-uint32_t GlStageBuffer::push(Array<uint8_t>& buffer, const void* data, uint32_t size)
-{
-    void* dst = nullptr;
-    auto offset = reserve(buffer, size, &dst);
-    if (size > 0) memcpy(dst, data, size);
-    return offset;
-}
-
-uint32_t GlStageBuffer::push(void* data, uint32_t size, bool alignGpuOffset)
+uint32_t GlStageBuffer::push(const void* data, uint32_t size, bool alignGpuOffset)
 {
     if (alignGpuOffset) alignOffset(size);
-    return push(mStageBuffer, data, size);
+    return gpuPush(mStageBuffer, data, size);
 }
 
 bool GlStageBuffer::flushToGPU(GlStateCache& state)

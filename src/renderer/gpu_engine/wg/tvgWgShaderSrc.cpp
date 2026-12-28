@@ -244,29 +244,26 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 //************************************************************************
 
 const char* cShaderSrc_Image = R"(
-struct VertexInput { @location(0) position: vec2f, @location(1) texCoord: vec2f, @location(2) adjust: vec4f };
-struct VertexOutput { @builtin(position) position: vec4f, @location(0) vTexCoord: vec2f };
-struct PaintSettings { options: vec4f };
+struct VertexInput { @location(0) position: vec2f, @location(1) uvOpacity: vec4f, @location(2) adjust: vec4f };
+struct VertexOutput { @builtin(position) position: vec4f, @location(0) vTexCoord: vec2f, @location(1) @interpolate(flat) opacity: f32 };
 
 @group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
-@group(1) @binding(0) var<uniform> uPaintSettings : PaintSettings;
-@group(2) @binding(0) var uSampler     : sampler;
-@group(2) @binding(1) var uTextureView : texture_2d<f32>;
+@group(1) @binding(0) var uSampler     : sampler;
+@group(1) @binding(1) var uTextureView : texture_2d<f32>;
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
     out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
-    out.vTexCoord = in.texCoord;
+    out.vTexCoord = in.uvOpacity.xy;
+    out.opacity = in.uvOpacity.a;
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f {
-    var Sc: vec4f = textureSample(uTextureView, uSampler, in.vTexCoord.xy);
-    let So: f32 = uPaintSettings.options.a;
-    return vec4f(Sc.rgb * So, Sc.a * So);
+    return textureSample(uTextureView, uSampler, in.vTexCoord) * in.opacity;
 };
 )";
 
@@ -474,35 +471,18 @@ fn postProcess(d: FragData, R: vec4f) -> vec4f {
 )";
 
 const char* cShaderSrc_Image_Blend = R"(
-struct VertexInput { @location(0) position: vec2f, @location(1) texCoord: vec2f, @location(2) adjust: vec4f };
-struct VertexOutput { @builtin(position) position: vec4f, @location(0) vTexCoord : vec2f };
-struct PaintSettings { options: vec4f };
-
-@group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
-@group(1) @binding(0) var<uniform> uPaintSettings : PaintSettings;
-@group(2) @binding(0) var uSamplerSrc : sampler;
-@group(2) @binding(1) var uTextureSrc : texture_2d<f32>;
-@group(3) @binding(1) var uTextureDst : texture_2d<f32>;
-
-@vertex
-fn vs_main(in: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-    let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
-    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
-    out.vTexCoord = in.texCoord;
-    return out;
-}
+@group(2) @binding(1) var uTextureDst : texture_2d<f32>;
 
 struct FragData { Sc: vec3f, Sa: f32, So: f32, Dc: vec3f, Da: f32 };
 fn getFragData(in: VertexOutput) -> FragData {
     // get source data
-    let colorSrc = textureSample(uTextureSrc, uSamplerSrc, in.vTexCoord.xy);
+    let colorSrc = textureSample(uTextureView, uSampler, in.vTexCoord);
     let colorDst = textureLoad(uTextureDst, vec2i(in.position.xy), 0);
     // fill fragment data
     var data: FragData;
     data.Sc = colorSrc.rgb;
     data.Sa = colorSrc.a;
-    data.So = uPaintSettings.options.a;
+    data.So = in.opacity;
     data.Dc = colorDst.rgb;
     data.Da = colorDst.a;
     data.Sc = data.Sc * data.So;

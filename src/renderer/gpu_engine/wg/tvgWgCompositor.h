@@ -94,24 +94,21 @@ private:
     void drawMesh(WgContext& context, WgMesh* meshData);
     void drawMeshSolid(WgContext& context, WgMesh* meshData, uint32_t solidColorInd);
     void drawMeshImage(WgContext& context, WgMesh* meshData);
+    void bindGeometry(const WgGeometryRange& range);
+    void drawImageGeometry(const WgGeometryRange& range);
 
     // shapes
     void requestPaint(WgRenderSettings& settings, WgSolidFill& solid);
-    void requestFill(WgShape* shape);
-    void renderFill(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
     void drawShape(WgContext& context, WgShape* rdata);
     void blendShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
     void clipShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
 
     // strokes
-    void requestStroke(WgShape* shape);
-    void renderStroke(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
+    void requestStrokeView(WgShape* shape);
     void stencilStrokes(WgContext& context, WgShape* rdata);
-    void drawStrokes(WgContext& context, WgShape* rdata);
     void blendStrokes(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
 
     // images
-    void drawImage(WgContext& context, WgImage* rdata);
     void blendImage(WgContext& context, WgImage* rdata, BlendMethod blendMethod);
     void clipImage(WgContext& context, WgImage* rdata, BlendMethod blendMethod);
 
@@ -143,18 +140,19 @@ public:
     void flush(WgContext& context);
 
     // request shapes for drawing (staging)
+    void requestFill(WgShape* shape, bool cover);
+    void requestStroke(WgShape* shape, bool cover);
     void requestShape(WgShape* shape);
-    void requestImage(WgImage* image);
-    void requestSolidBatch(const Array<WgShape*>& renderShapes, WgSolidBatchRange& range);
-    void requestImageBatch(const Array<WgImage*>& renderImages, WgImageBatchRange& range);
-    void requestStencilBatch(const Array<WgShape*>& renderShapes, WgStencilBatchRange& range);
+    void requestImages(WgImage* const* images, uint32_t count, WgGeometryRange& range);
+    void requestShapeBatch(const Array<WgShape*>& renderShapes, WgShapeBatchRange& range);
     void requestScene(WgRenderTargetState& targetState, WgMesh& mesh, WgMesh& effectMesh, const WgRenderTargetState* dst, const WgRenderTargetState* mask, bool effects);
 
     // render shapes, images and scenes
+    void renderFill(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
+    void renderStroke(WgContext& context, WgShape* rdata, BlendMethod blendMethod, bool cover);
     void renderShape(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
-    void renderSolidBatch(const WgSolidBatchRange& range);
-    void renderImageBatch(WgImage* image, const WgImageBatchRange& range);
-    void renderStencilBatch(const Array<WgShape*>& renderShapes, const WgStencilBatchRange& range);
+    void renderShapeBatch(WgContext& context, const Array<WgShape*>& shapes, const WgShapeBatchRange& range);
+    void drawImage(WgContext& context, WgImage* image, const WgGeometryRange& range, const RenderRegion& viewport, BlendMethod blend);
     void renderImage(WgContext& context, WgImage* rdata, BlendMethod blendMethod);
     void renderScene(WgContext& context, WgRenderTarget* scene, WgCompose* compose, WgMesh& mesh);
     void composeScene(WgContext& context, WgRenderTarget* src, WgRenderTarget* mask, WgCompose* compose, WgMesh& mesh);

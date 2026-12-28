@@ -36,12 +36,15 @@ struct WgRenderTask
 // task for single shape rendering
 struct WgPaintTask : WgRenderTask
 {
-    // shape render properties
     WgPaint* renderPaint{};
     BlendMethod blendMethod{};
+    WgPaint::Part part;
+    bool cover;
 
-    WgPaintTask(WgPaint* renderPaint, BlendMethod blendMethod) :
-        renderPaint(renderPaint), blendMethod(blendMethod) {}
+    WgPaintTask(WgPaint* renderPaint, const GpuBatch& batch, WgPaint::Part part) :
+        renderPaint(renderPaint), blendMethod(batch.blend), part(part),
+        cover(batch.type == GpuBatch::Stencil || batch.blend != BlendMethod::Normal) {}
+
     // stage all resources used by this paint
     void stage(WgCompositor& compositor) override;
     // apply shape execution, including custom blending and clipping
@@ -51,11 +54,10 @@ struct WgPaintTask : WgRenderTask
 struct WgBatchTask : WgRenderTask
 {
     Array<WgShape*> shapes;
-    WgSolidBatchRange solidRange;
-    WgStencilBatchRange stencilRange;
-    bool stencilBatch{};
+    WgShapeBatchRange range;
 
-    WgBatchTask(WgShape* first, WgShape* second, bool stencilBatch);
+    WgBatchTask(const WgPaintTask& first);
+    void append(WgShape* shape, const GpuBatchScheduler::Slot& slot);
     void stage(WgCompositor& compositor) override;
     void run(WgContext& context, WgCompositor& compositor) override;
 };
@@ -63,9 +65,12 @@ struct WgBatchTask : WgRenderTask
 struct WgImageBatchTask : WgRenderTask
 {
     Array<WgImage*> images;
-    WgImageBatchRange range;
+    WgGeometryRange range;
+    RenderRegion viewport;
+    BlendMethod blend;
 
-    WgImageBatchTask(WgImage* first, WgImage* second);
+    WgImageBatchTask(const WgPaintTask& first);
+    void append(WgImage* image, const GpuBatchScheduler::Slot& slot);
     void stage(WgCompositor& compositor) override;
     void run(WgContext& context, WgCompositor& compositor) override;
 };
@@ -86,8 +91,14 @@ struct WgSceneTask : WgRenderTask
 
     WgSceneTask(WgRenderTarget* renderTarget, WgCompose* compose, WgSceneTask* parent) :
         parent(parent), targetState{renderTarget, compose->aabb}, compose(compose) {}
+    ~WgSceneTask() override;
+    void add(WgShape* shape, BlendMethod blend, GpuBatchScheduler& scheduler);
+    void add(WgImage* image, BlendMethod blend, GpuBatchScheduler& scheduler);
     void stage(WgCompositor& compositor) override;
     void run(WgContext& context, WgCompositor& compositor) override;
+
+private:
+    void add(WgPaint* paint, GpuBatch& batch, GpuBatchScheduler& scheduler, WgPaint::Part part);
     void runChildren(WgContext& context, WgCompositor& compositor);
     void runEffect(WgContext& context, WgCompositor& compositor, const RenderEffect* effect);
 };
