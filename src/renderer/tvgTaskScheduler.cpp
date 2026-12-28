@@ -38,6 +38,8 @@ namespace tvg
 
 #ifdef THORVG_THREAD_SUPPORT
 
+static thread_local uint32_t _tid = 0;  // 1 ~ n on the workers, 0 on the other threads
+
 struct TaskQueue
 {
     thread                   worker;
@@ -146,12 +148,13 @@ struct TaskSchedulerImpl
         }
         task->nexts.clear();
         task->ready = true;
-        task->cv.notify_one();
+        task->cv.notify_all();  // a loader can be shared, so can its waiters
     }
 
     void run(unsigned i)
     {
         Task* task;
+        _tid = i + 1;
 
         // thread loop
         while (true) {
@@ -164,7 +167,7 @@ struct TaskSchedulerImpl
                 }
             }
             if (!success && !taskQueues[i]->pop(&task)) break;
-            task->run(i + 1);
+            task->run(_tid);
             complete(task);
         }
     }
@@ -180,8 +183,14 @@ struct TaskSchedulerImpl
 
     void request(Task* task)
     {
-        if (taskQueues.empty()) task->run(0);        // sync
-        else if (task->prepare()) enqueue(task);  // async
+        if (taskQueues.empty()) task->run(0);  // sync
+        else if (!task->prepare()) return;     // wait for the dependencies
+        else if (_tid == 0) enqueue(task);     // async
+        else {
+            // a worker may wait for the task it requests. don't leave it in a queue nobody serves.
+            task->run(_tid);
+            complete(task);
+        }
     }
 
     uint32_t threadCnt()
