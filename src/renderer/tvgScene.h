@@ -325,12 +325,25 @@ struct SceneImpl : Scene
         return Result::Success;
     }
 
+    // Search from both ends, so a paint near either one is found quickly
+    list<Paint*>::iterator find(const Paint* paint)
+    {
+        auto head = paints.begin();
+        auto tail = paints.end();
+        while (head != tail) {
+            if (*head == paint) return head;
+            if (*--tail == paint) return tail;
+            if (head != tail) ++head;
+        }
+        return paints.end();
+    }
+
     Result remove(Paint* paint)
     {
         auto child = PAINT(paint);
         if (child->parent != this) return Result::InsufficientCondition;
         // A clipper or a mask shares its host's parent, but isn't one of the paints
-        auto itr = find(paints.begin(), paints.end(), paint);
+        auto itr = find(paint);
         if (itr == paints.end()) return Result::InsufficientCondition;
         if (effects || fixed) impl.damage(vport);
         else child->damage();
@@ -352,8 +365,7 @@ struct SceneImpl : Scene
         // Find the position first, so a failed insert leaves the target untouched
         auto itr = paints.end();
         if (at) {
-            // OPTIMIZE: Remove searching?
-            itr = find(paints.begin(), paints.end(), at);
+            itr = find(at);
             if (itr == paints.end()) return Result::InvalidArguments;
         }
 
