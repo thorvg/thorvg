@@ -412,7 +412,7 @@ static void _rasterPolygonImage(TexmapCtx& ctx, Polygon& polygon, bool needAA)
     auto dvdy = ((v[1] - v[0]) * (x[2] - x[0]) - (v[2] - v[0]) * (x[1] - x[0])) * denom;
     if (ctx.quarterTurn) {
         ctx.dudx = 0.0f;
-        ctx.dvdx = -ctx.quarterTurn;
+        ctx.dvdx = float(-ctx.quarterTurn);
     }
 
     // calculate X-slopes along the edges
@@ -542,8 +542,8 @@ bool rasterTexmapPolygon(SwSurface* surface, const SwImage& image, const Matrix&
         ctx.quarterTurn = transform.e21 > 0.0f ? 1 : -1;
         ctx.texelOrigin = ctx.quarterTurn > 0 ? Point{-transform.e23, transform.e13 - 1} : Point{transform.e23 - 1, -transform.e13};
         mapping.e11 = mapping.e22 = 0.0f;
-        mapping.e21 = ctx.quarterTurn;
-        mapping.e12 = -ctx.quarterTurn;
+        mapping.e21 = float(ctx.quarterTurn);
+        mapping.e12 = -mapping.e21;
         needAA = false;
     }
 

@@ -499,7 +499,7 @@ TEST_CASE("Lottie Expressions Thread Reuse", "[tvgLottie]")
                 canvas->target(buf.data(), 10, 10, 10, ColorSpace::ARGB8888);
                 auto anim = Animation::gen();
                 anim->picture()->load(json.c_str(), json.size(), "lottie+json", nullptr, true);
-                anim->frame(i);
+                anim->frame(float(i));
                 canvas->add(anim->picture());
                 canvas->draw(true);
                 canvas->sync();
