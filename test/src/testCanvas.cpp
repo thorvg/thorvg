@@ -20,6 +20,7 @@
  * SOFTWARE.
  */
 
+#include <future>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -269,35 +270,49 @@ TEST_CASE("Multi-Threading", "[tvgSwCanvas]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
-TEST_CASE("Restart after Termination on Another Thread", "[tvgSwCanvas]")
+TEST_CASE("Worker Thread across Engine Restart", "[tvgSwCanvas]")
 {
+    // The canvas is destroyed on return, none is alive when the engine is terminated
     auto render = []() {
         auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
-        REQUIRE(canvas);
+        if (!canvas) return false;
 
         uint32_t buffer[100 * 100] = {};
-        REQUIRE(canvas->target(buffer, 100, 100, 100, ColorSpace::ARGB8888) == Result::Success);
+        canvas->target(buffer, 100, 100, 100, ColorSpace::ARGB8888);
 
         auto shape = Shape::gen();
-        REQUIRE(shape->appendCircle(50, 50, 30, 30) == Result::Success);
-        REQUIRE(shape->fill(255, 255, 255) == Result::Success);
-        REQUIRE(shape->strokeWidth(10) == Result::Success);
-        REQUIRE(shape->strokeFill(255, 0, 0) == Result::Success);
-        REQUIRE(canvas->add(shape) == Result::Success);
-        REQUIRE(canvas->draw() == Result::Success);
-        REQUIRE(canvas->sync() == Result::Success);
-        REQUIRE(buffer[50 * 100 + 50] == 0xffffffff);
+        shape->appendCircle(50, 50, 30, 30);
+        shape->fill(255, 255, 255);
+        shape->strokeWidth(10);
+        shape->strokeFill(255, 0, 0);
+        canvas->add(shape);
+        if (canvas->draw() != Result::Success || canvas->sync() != Result::Success) return false;
+        return buffer[50 * 100 + 50] == 0xffffffff;
     };
 
-    REQUIRE(Initializer::init() == Result::Success);
-    render();
-
-    auto result = Result::Unknown;
-    thread([&]() { result = Initializer::term(); }).join();
-    REQUIRE(result == Result::Success);
+    promise<void> restarted;
+    promise<bool> rendered[2];
 
     REQUIRE(Initializer::init() == Result::Success);
-    render();
+
+    // The same thread renders before and after the restart
+    thread worker([&]() {
+        rendered[0].set_value(render());
+        restarted.get_future().wait();
+        rendered[1].set_value(render());
+    });
+
+    auto first = rendered[0].get_future().get();
+    auto term = Initializer::term();
+    auto init = Initializer::init();
+    restarted.set_value();
+    auto second = rendered[1].get_future().get();
+    worker.join();
+
+    REQUIRE(first);
+    REQUIRE(term == Result::Success);
+    REQUIRE(init == Result::Success);
+    REQUIRE(second);
     REQUIRE(Initializer::term() == Result::Success);
 }
 
