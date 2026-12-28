@@ -27,6 +27,8 @@
 /************************************************************************/
 
 static thread_local SwMpool* _pool = nullptr;
+static thread_local uint32_t _poolGeneration = 0;  // the generation _pool was created in
+static uint32_t _generation = 0;                   // increased whenever the pools are freed
 static Array<SwMpool*> _pools;
 static uint32_t _threads = 0;
 static StrictKey _key;
@@ -37,9 +39,11 @@ static StrictKey _key;
 
 SwMpool* mpoolReq()
 {
-    if (!_pool) {
+    ScopedLock lock(_key);
+    // another thread may have freed this thread's pool by terminating the engine
+    if (!_pool || _poolGeneration != _generation) {
         _pool = new SwMpool(_threads);
-        ScopedLock lock(_key);
+        _poolGeneration = _generation;
         _pools.push(_pool);
     }
     return _pool;
@@ -52,9 +56,10 @@ void mpoolInit(uint32_t threads)
 
 void mpoolTerm()
 {
+    ScopedLock lock(_key);
     for (auto p : _pools) {
         delete p;
-        _pool = nullptr;
     }
     _pools.reset();
+    ++_generation;
 }

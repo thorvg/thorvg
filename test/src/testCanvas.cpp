@@ -269,6 +269,38 @@ TEST_CASE("Multi-Threading", "[tvgSwCanvas]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
+TEST_CASE("Restart after Termination on Another Thread", "[tvgSwCanvas]")
+{
+    auto render = []() {
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        REQUIRE(canvas);
+
+        uint32_t buffer[100 * 100] = {};
+        REQUIRE(canvas->target(buffer, 100, 100, 100, ColorSpace::ARGB8888) == Result::Success);
+
+        auto shape = Shape::gen();
+        REQUIRE(shape->appendCircle(50, 50, 30, 30) == Result::Success);
+        REQUIRE(shape->fill(255, 255, 255) == Result::Success);
+        REQUIRE(shape->strokeWidth(10) == Result::Success);
+        REQUIRE(shape->strokeFill(255, 0, 0) == Result::Success);
+        REQUIRE(canvas->add(shape) == Result::Success);
+        REQUIRE(canvas->draw() == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(buffer[50 * 100 + 50] == 0xffffffff);
+    };
+
+    REQUIRE(Initializer::init() == Result::Success);
+    render();
+
+    auto result = Result::Unknown;
+    thread([&]() { result = Initializer::term(); }).join();
+    REQUIRE(result == Result::Success);
+
+    REQUIRE(Initializer::init() == Result::Success);
+    render();
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
 TEST_CASE("Dirty regions lifecycle", "[tvgSwCanvas]")
 {
     REQUIRE(Initializer::init(2) == Result::Success);
