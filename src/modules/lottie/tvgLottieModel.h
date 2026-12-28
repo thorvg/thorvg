@@ -46,8 +46,8 @@ struct LottieStroke
     {
         LottieFloat offset = 0.0f;
         LottieFloat* values = nullptr;
-        uint8_t size = 0;
-        uint8_t allocated = 0;
+        uint16_t size = 0;
+        uint16_t allocated = 0;
     };
 
     virtual ~LottieStroke()

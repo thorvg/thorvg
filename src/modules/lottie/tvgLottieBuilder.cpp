@@ -561,14 +561,18 @@ static void _close(Array<Point>& pts, const Point& p, bool round)
 void LottieBuilder::updateStar(LottiePolyStar* star, float frameNo, Matrix* transform, Shape* merging, RenderContext* ctx, LottieTween& tween, LottieExpressions* exps)
 {
     static constexpr auto POLYSTAR_MAGIC_NUMBER = 0.47829f / 0.28f;
+    static constexpr auto MAX_ROUNDNESS = 10.0f;
 
     auto ptsCnt = star->ptsCnt(frameNo, tween, exps);
-    if (ptsCnt < 1.0f) return;
+    if (ptsCnt < 1.0f || std::isinf(ptsCnt)) return;
+
+    auto innerRoundness = star->innerRoundness(frameNo, tween, exps) * 0.01f;
+    auto outerRoundness = star->outerRoundness(frameNo, tween, exps) * 0.01f;
+    // reject excessive roundness to avoid pathological geometry
+    if (innerRoundness > MAX_ROUNDNESS || outerRoundness > MAX_ROUNDNESS) return;
 
     auto innerRadius = star->innerRadius(frameNo, tween, exps);
     auto outerRadius = star->outerRadius(frameNo, tween, exps);
-    auto innerRoundness = star->innerRoundness(frameNo, tween, exps) * 0.01f;
-    auto outerRoundness = star->outerRoundness(frameNo, tween, exps) * 0.01f;
 
     auto angle = deg2rad(-90.0f);
     auto partialPointRadius = 0.0f;
@@ -942,6 +946,7 @@ void LottieBuilder::updatePrecomp(LottieComposition* comp, LottieLayer* precomp,
     curRev = ++revCnt;
 
     ARRAY_REVERSE_FOREACH(c, precomp->children) {
+        if ((*c)->type != LottieObject::Layer) continue;
         auto child = static_cast<LottieLayer*>(*c);
         if (!child->matteSrc) updateLayer(comp, precomp->scene, child, frameNo);
     }
@@ -1694,7 +1699,7 @@ static void _attachFont(LottieComposition* comp, LottieLayer* parent)
 
 static bool _buildComposition(LottieComposition* comp, LottieRootLayer* parent)
 {
-    if (parent->children.count == 0) return false;
+    if (parent->children.empty()) return false;
     if (parent->builded) return true;
 
     // the composition is referenced again while still being built: the precomp
