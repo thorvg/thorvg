@@ -72,38 +72,79 @@ void WgPaintPool::release(WgContext& context)
 
 struct WgIntersector
 {
+    // Reuse the last stroked clip's inverse while scanning the query region.
+    const WgShape* strokeClip = nullptr;
+    Matrix clipInverse;
+
+    bool fill(const WgShape* shape, const Point& pt)
+    {
+        const auto& mesh = shape->shape.mesh;
+        return shape->shape.bbox.inside(pt) && gpuPointInFillMesh(pt, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count, shape->fillRule);
+    }
+
+    bool stroke(const WgShape* shape, const Point& pt)
+    {
+        const auto& mesh = shape->stroke.mesh;
+        return shape->stroke.bbox.inside(pt) && gpuPointInAnyMesh(pt, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count);
+    }
+
     bool intersect(const Array<WgPaint*>& clips, const Point& pt)
     {
         for (auto& c : clips) {
             auto clip = static_cast<const WgShape*>(c);
-            const auto& mesh = clip->shape.mesh;
-            if (!clip->shape.bbox.inside(pt) || !gpuPointInFillMesh(pt, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count, clip->fillRule)) return false;
+            // Match WgCompositor::markupClipPath() even when both meshes exist.
+            if (clip->stroke.mesh.vbuffer.empty()) {
+                if (!fill(clip, pt)) return false;
+                continue;
+            }
+            if (clip != strokeClip) {
+                if (!inverse(&clip->transform, &clipInverse)) return false;
+                strokeClip = clip;
+            }
+            if (!stroke(clip, pt * clipInverse)) return false;
         }
         return true;
     }
 
-    bool intersect(const WgShape* shape, const RenderRegion& region)
+    bool intersect(const WgShape* shape, RenderRegion region)
     {
+        RenderRegion bbox = {
+            int32_t(shape->bbox.min.x), int32_t(shape->bbox.min.y),
+            int32_t(shape->bbox.max.x), int32_t(shape->bbox.max.y)};
+        if (!region.intersected(bbox)) return false;
+
         auto validFill = shape->shape.setting.valid && !shape->shape.mesh.ibuffer.empty();
         auto validStroke = shape->stroke.setting.valid && !shape->stroke.mesh.ibuffer.empty();
         if (!validFill && !validStroke) return false;
+        auto contained = region.contained(bbox);
+        if (shape->clips.empty() && contained) return true;
 
         Matrix itransform;
         if (validStroke && !inverse(&shape->transform, &itransform)) validStroke = false;
+        if (contained) {
+            // The full shape is covered, but only the intersection of its clips can hit.
+            auto restrictTo = [&](const BBox& box) {
+                region.intersect({int32_t(floor(box.min.x)), int32_t(floor(box.min.y)),
+                                  int32_t(ceil(box.max.x)), int32_t(ceil(box.max.y))});
+            };
+            restrictTo(shape->bbox);
+            for (auto clip : shape->clips) {
+                restrictTo(static_cast<const WgShape*>(clip)->bbox);
+                if (region.invalid()) return false;
+            }
+        } else {
+            region.intersect(bbox);
+        }
         auto sizeX = region.sw();
         auto sizeY = region.sh();
 
+        // Use pixel centers for the full clipped scan so one-row fills have an interior sample.
+        auto offset = contained ? 0.5f : 0.0f;
         for (int32_t y = 0; y < sizeY; y++) {
             auto py = (y % 2 == 0) ? y : sizeY - y - sizeY % 2;
             for (int32_t x = 0; x < sizeX; x++) {
-                Point pt{(float)x + region.xMin, (float)py + region.yMin};
-                const auto& mesh = shape->shape.mesh;
-                auto hit = validFill ? shape->shape.bbox.inside(pt) && gpuPointInFillMesh(pt, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count, shape->fillRule) : false;
-                if (!hit && validStroke) {
-                    auto p = pt * itransform;
-                    const auto& mesh = shape->stroke.mesh;
-                    hit = shape->stroke.bbox.inside(p) && gpuPointInAnyMesh(p, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count);
-                }
+                Point pt{(float)x + region.xMin + offset, (float)py + region.yMin + offset};
+                auto hit = (validFill && fill(shape, pt)) || (validStroke && stroke(shape, pt * itransform));
                 if (hit && intersect(shape->clips, pt)) return true;
             }
         }
@@ -289,8 +330,11 @@ RenderData WgRenderer::prepare(const RenderShape& rshape, RenderData data, const
 
     shape->assign(clips);
 
-    if (flags & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Stroke)) {
-        shape->geometryFlags = flags;
+    // Keep unstroked paths for scene bounds even when the fill is transparent.
+    // A stroked clip must stay empty if its whole path lies in a dash gap.
+    auto needsFill = tvg::zero(rshape.strokeWidth()) || (!clipper && shape->shape.setting.valid);
+    if ((flags & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Stroke)) || (needsFill && !shape->buildFill)) {
+        shape->buildFill = needsFill;
         if (gpuSmallShape(rshape)) shape->run(0);
         else {
             mPendingShapes.push(shape);
@@ -758,19 +802,11 @@ Result WgRenderer::dirtyRegions(Region* regions, TVG_UNUSED uint32_t cnt) const
     return Result::Success;
 }
 
-bool WgRenderer::intersectsShape(RenderData data, TVG_UNUSED const RenderRegion& region)
+bool WgRenderer::intersectsShape(RenderData data, const RenderRegion& region)
 {
     if (!data) return false;
-    auto shape = (WgShape*)data;
-    RenderRegion bbox = {
-        (int32_t)shape->bbox.min.x, (int32_t)shape->bbox.min.y,
-        (int32_t)shape->bbox.max.x, (int32_t)shape->bbox.max.y};
-    if (region.intersected(bbox)) {
-        if (region.contained(bbox)) return true;
-        WgIntersector intersector;
-        return intersector.intersect(shape, RenderRegion::intersect(region, bbox));
-    }
-    return false;
+    WgIntersector intersector;
+    return intersector.intersect(static_cast<const WgShape*>(data), region);
 }
 
 

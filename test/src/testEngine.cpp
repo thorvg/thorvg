@@ -374,4 +374,110 @@ TEST_CASE("WG Stroke Update", "[tvgWgEngine]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
+TEST_CASE("WG Stroke Intersection", "[tvgWgEngine]")
+{
+    TestWgEngine engine;
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<WgCanvas>(WgCanvas::gen());
+        REQUIRE(canvas);
+        REQUIRE(engine.target(canvas.get()) == Result::Success);
+
+        auto rect = Shape::gen();
+        REQUIRE(rect);
+        REQUIRE(rect->appendRect(10, 40, 20, 20) == Result::Success);
+        REQUIRE(rect->strokeFill(255, 0, 0) == Result::Success);
+        REQUIRE(rect->strokeWidth(2) == Result::Success);
+        REQUIRE(canvas->add(rect) == Result::Success);
+
+        auto clipper = Shape::gen();
+        REQUIRE(clipper);
+        REQUIRE(clipper->appendCircle(0, 0, 15, 15) == Result::Success);
+        REQUIRE(clipper->translate(70, 50) == Result::Success);
+
+        auto clipped = Shape::gen();
+        REQUIRE(clipped);
+        REQUIRE(clipped->appendRect(50, 30, 40, 40) == Result::Success);
+        REQUIRE(clipped->fill(0, 0, 255) == Result::Success);
+        REQUIRE(clipped->clip(clipper) == Result::Success);
+        REQUIRE(canvas->add(clipped) == Result::Success);
+
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(rect->intersects(5, 35, 30, 30, false) == true);
+        REQUIRE(clipped->intersects(70, 50, 1, 1, false) == true);
+        REQUIRE(clipped->intersects(86, 50, 1, 1, false) == false);
+
+        REQUIRE(rect->strokeWidth(0) == Result::Success);
+        REQUIRE(clipper->strokeWidth(6) == Result::Success);
+        REQUIRE(clipped->fill(0, 255, 0) == Result::Success);  // Update the paint to prepare its clipper.
+        REQUIRE(canvas->update() == Result::Success);
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+
+        // The query contains the entire rect, but its only stroke is gone.
+        REQUIRE(rect->intersects(5, 35, 30, 30, false) == false);
+
+        // The stroke covers a point outside the original circle and excludes the center.
+        REQUIRE(clipped->intersects(70, 50, 1, 1, false) == false);
+        REQUIRE(clipped->intersects(86, 50, 1, 1, false) == true);
+
+        // A gap longer than the entire contour must leave the clip empty.
+        float dash[] = {10, 300};
+        REQUIRE(clipper->strokeCap(StrokeCap::Butt) == Result::Success);
+        REQUIRE(clipper->strokeDash(dash, 2, 20) == Result::Success);
+        REQUIRE(clipped->fill(255, 0, 0) == Result::Success);
+        REQUIRE(rect->fill(255, 0, 0) == Result::Success);
+        REQUIRE(canvas->update() == Result::Success);
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(clipped->intersects(70, 50, 1, 1, false) == false);
+        REQUIRE(clipped->intersects(0, 0, 100, 100, false) == false);
+        REQUIRE(rect->intersects(20, 50, 1, 1, false) == true);
+
+        // Removing the stroke restores the original disk.
+        REQUIRE(clipper->strokeWidth(0) == Result::Success);
+        REQUIRE(clipped->fill(0, 0, 255) == Result::Success);
+        REQUIRE(canvas->update() == Result::Success);
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(clipped->intersects(70, 50, 1, 1, false) == true);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("WG Clipped Row Intersection", "[tvgWgEngine]")
+{
+    TestWgEngine engine;
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto canvas = unique_ptr<WgCanvas>(WgCanvas::gen());
+        REQUIRE(canvas);
+        REQUIRE(engine.target(canvas.get()) == Result::Success);
+
+        auto row = [](float y) {
+            auto clip = Shape::gen();
+            REQUIRE(clip->appendCircle(50, 50, 30, 30) == Result::Success);
+            auto shape = Shape::gen();
+            REQUIRE(shape->appendRect(40, y, 20, 1) == Result::Success);
+            REQUIRE(shape->fill(255, 0, 0) == Result::Success);
+            REQUIRE(shape->clip(clip) == Result::Success);
+            return shape;
+        };
+
+        auto inside = row(50);
+        auto outside = row(10);
+        REQUIRE(canvas->add(inside) == Result::Success);
+        REQUIRE(canvas->add(outside) == Result::Success);
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(inside->intersects(30, 40, 40, 20, false) == true);
+        REQUIRE(inside->intersects(0, 0, 100, 100, false) == true);
+        REQUIRE(inside->intersects(40, 50, 20, 1, false) == true);
+        REQUIRE(outside->intersects(0, 0, 100, 100, false) == false);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
 #endif

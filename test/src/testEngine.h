@@ -532,11 +532,13 @@ inline void stroke(Canvas* canvas)
     auto rect = Shape::gen();
     REQUIRE(rect);
     REQUIRE(rect->appendRect(40, 40, 20, 20) == Result::Success);
+    REQUIRE(rect->fill(0, 0, 255) == Result::Success);
     REQUIRE(rect->strokeFill(255, 0, 0) == Result::Success);
     REQUIRE(rect->strokeWidth(2) == Result::Success);
     REQUIRE(canvas->add(rect) == Result::Success);
     render();
     REQUIRE(rect->intersects(34, 50) == false);
+    REQUIRE(rect->intersects(50, 50) == true);
 
     // Case1. A wider stroke covers the point and grows the bounds
     REQUIRE(rect->strokeWidth(20) == Result::Success);
@@ -552,7 +554,19 @@ inline void stroke(Canvas* canvas)
     render();
     REQUIRE(rect->intersects(34, 50) == false);
 
-    // Case3. A square cap reaches past the end of an open line, a butt cap does not
+    // Case3. Stroke-only updates keep the interior, which no stroke reaches here
+    REQUIRE(rect->intersects(50, 50) == true);
+
+    auto gradient = LinearGradient::gen();
+    REQUIRE(gradient);
+    Fill::ColorStop stops[2] = {{0.0f, 255, 0, 0, 255}, {1.0f, 0, 255, 0, 255}};
+    REQUIRE(gradient->colorStops(stops, 2) == Result::Success);
+    REQUIRE(gradient->linear(40, 40, 60, 60) == Result::Success);
+    REQUIRE(rect->strokeFill(gradient) == Result::Success);
+    render();
+    REQUIRE(rect->intersects(50, 50) == true);
+
+    // Case4. A square cap reaches past the end of an open line, a butt cap does not
     auto line = Shape::gen();
     REQUIRE(line);
     REQUIRE(line->moveTo(20, 80) == Result::Success);
