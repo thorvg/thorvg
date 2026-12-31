@@ -467,6 +467,21 @@ inline void intersection(Canvas* canvas)
     REQUIRE(nonZero->intersects(52, 50, 1, 1) == true);
     REQUIRE(evenOdd->intersects(52, 50, 1, 1) == false);
 
+    // This curve spans less than 58px with control points 100px apart.
+    auto curve = Shape::gen();
+    REQUIRE(curve);
+    REQUIRE(curve->moveTo(100, 50) == Result::Success);
+    REQUIRE(curve->cubicTo(150, 80, 125, 95, 100, 95) == Result::Success);
+    REQUIRE(curve->cubicTo(75, 95, 50, 80, 100, 50) == Result::Success);
+    REQUIRE(curve->close() == Result::Success);
+    REQUIRE(curve->strokeJoin(StrokeJoin::Round) == Result::Success);
+    REQUIRE(curve->strokeWidth(70) == Result::Success);
+    REQUIRE(curve->strokeFill(255, 0, 0) == Result::Success);
+    REQUIRE(canvas->add(curve) == Result::Success);
+    REQUIRE(canvas->update() == Result::Success);
+    REQUIRE(curve->intersects(100, 50, 1, 1, false) == true);
+    REQUIRE(curve->intersects(100, 70, 1, 1, false) == false);
+
     // Picture intersection
     ifstream file(TEST_DIR "/rawimage_250x375.raw");
     if (!file.is_open()) return;

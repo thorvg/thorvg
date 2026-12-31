@@ -106,6 +106,7 @@ private:
     // strokes
     void requestStroke(WgShape* shape);
     void renderStroke(WgContext& context, WgShape* rdata, BlendMethod blendMethod);
+    void markStroke(WgContext& context, WgShape* rdata);
     void stencilStrokes(WgContext& context, WgShape* rdata);
     void drawStrokes(WgContext& context, WgShape* rdata);
     void blendStrokes(WgContext& context, WgShape* rdata, BlendMethod blendMethod);

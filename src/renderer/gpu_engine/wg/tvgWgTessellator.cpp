@@ -31,12 +31,6 @@ WgStroker::WgStroker(WgMesh* buffer, float width, StrokeCap cap, StrokeJoin join
 }
 
 
-RenderRegion WgStroker::bounds() const
-{
-    return {int32_t(floor(mLeftTop.x)), int32_t(floor(mLeftTop.y)), int32_t(ceil(mRightBottom.x)), int32_t(ceil(mRightBottom.y))};
-}
-
-
 BBox WgStroker::getBBox() const
 {
     return {mLeftTop, mRightBottom};
