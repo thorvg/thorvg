@@ -50,6 +50,7 @@ extern const char* cShaderSrc_Blit;
 
 // shader sources effects
 extern const char* cShaderSrc_Shadow;
+extern const char* cShaderSrc_Feather;
 extern const char* cShaderSrc_Effects;
 
 // compute shaders

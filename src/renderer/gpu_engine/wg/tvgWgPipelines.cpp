@@ -99,22 +99,21 @@ WGPURenderPipeline WgPipelines::createRenderPipeline(
     WGPUPipelineLayout pipelineLayout,
     WGPUVertexBufferLayout* vertexBufferLayouts, const uint32_t vertexBufferLayoutsCount,
     WGPUColorWriteMask writeMask, WGPUTextureFormat colorTargetFormat, WGPUBlendState blendState,
-    WGPUDepthStencilState depthStencilState, WGPUMultisampleState multisampleState)
+    WGPUDepthStencilState depthStencilState, WGPUMultisampleState multisampleState, bool dual)
 {
     const WGPUColorTargetState colorTargetState { .format = colorTargetFormat, .blend = &blendState, .writeMask = writeMask };
-    const WGPUColorTargetState colorTargetStates[] { colorTargetState };
+    const WGPUColorTargetState colorTargetStates[]{colorTargetState, colorTargetState};
     const WGPUPrimitiveState primitiveState { .topology = WGPUPrimitiveTopology_TriangleList };
     const WGPUVertexState   vertexState   { .module = shaderModule, .entryPoint = { .data = vsEntryPoint, .length = WGPU_STRLEN }, .bufferCount = vertexBufferLayoutsCount, .buffers = vertexBufferLayouts };
-    const WGPUFragmentState fragmentState { .module = shaderModule, .entryPoint = { .data = fsEntryPoint, .length = WGPU_STRLEN }, .targetCount = 1, .targets = colorTargetStates };
-    const WGPURenderPipelineDescriptor renderPipelineDesc {
-        .label = { .data = pipelineLabel, .length = WGPU_STRLEN },
+    const WGPUFragmentState fragmentState{.module = shaderModule, .entryPoint = {.data = fsEntryPoint, .length = WGPU_STRLEN}, .targetCount = dual ? 2u : 1u, .targets = colorTargetStates};
+    const WGPURenderPipelineDescriptor renderPipelineDesc{
+        .label = {.data = pipelineLabel, .length = WGPU_STRLEN},
         .layout = pipelineLayout,
         .vertex = vertexState,
         .primitive = primitiveState,
-        .depthStencil = &depthStencilState,
+        .depthStencil = depthStencilState.format == WGPUTextureFormat_Undefined ? nullptr : &depthStencilState,
         .multisample = multisampleState,
-        .fragment = &fragmentState
-    };
+        .fragment = &fragmentState};
     return wgpuDeviceCreateRenderPipeline(device, &renderPipelineDesc);
 }
 
@@ -228,6 +227,25 @@ WGPURenderPipeline WgPipelines::sceneBlend(WgContext& context, BlendMethod metho
     auto index = (uint32_t)method;
     if (!sceneBlends[index]) sceneBlends[index] = createBlendPipeline(context, "The render pipeline scene blend", shaderScene, shaderSceneBlend, "The shader blend scene", cShaderSrc_Scene_Blend, method, layoutScene, layoutSceneBlend, vertexBufferLayoutsImage, 3, WGPUCompareFunction_Always);
     return sceneBlends[index];
+}
+
+void WgPipelines::prepareFeather(WgContext& context)
+{
+    if (effectFeatherHorz) return;
+    auto shader = createShaderModule(context.device, "Feather", cShaderSrc_Feather);
+    const WGPUBlendComponent src{WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_Zero};
+    auto& layouts = context.layouts;
+    WGPUBindGroupLayout groups[]{layouts.layoutTexSampled, layouts.layoutTexSampled, layouts.layoutBuffer1Un, layouts.layoutTexSampled};
+    auto layout = createPipelineLayout(context.device, groups, 4);
+    auto create = [&](const char* entry, bool dual) {
+        return createRenderPipeline(context.device, entry, shader, "vs_main", entry, layout, nullptr, 0,
+                                    WGPUColorWriteMask_All, WGPUTextureFormat_RGBA8Unorm, {src, src}, {}, {nullptr, 1, 0xFFFFFFFF, false}, dual);
+    };
+    effectFeatherHorz = create("fs_feather_horz", true);
+    effectFeatherVert = create("fs_feather_vert", false);
+    effectFeatherUp = create("fs_feather_up", false);
+    releasePipelineLayout(layout);
+    releaseShaderModule(shader);
 }
 
 void WgPipelines::releaseRenderPipeline(WGPURenderPipeline& renderPipeline)
@@ -485,6 +503,9 @@ void WgPipelines::initialize(WgContext& context)
 void WgPipelines::releaseGraphicHandles(WgContext& context)
 {
     // pipeline effects
+    releaseRenderPipeline(effectFeatherHorz);
+    releaseRenderPipeline(effectFeatherVert);
+    releaseRenderPipeline(effectFeatherUp);
     releaseRenderPipeline(effectTritone);
     releaseRenderPipeline(effectTint);
     releaseRenderPipeline(effectFill);

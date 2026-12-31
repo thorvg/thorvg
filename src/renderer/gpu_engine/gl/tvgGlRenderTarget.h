@@ -32,8 +32,9 @@ struct GlRenderTarget
     ~GlRenderTarget();
 
     void init(GlStateCache& state, uint32_t width, uint32_t height, GLint resolveId);
+    void initResolve(GlStateCache& state, uint32_t width, uint32_t height, GLint resolveId);
     void reset();
-    bool invalid() const { return fbo == 0; }
+    bool invalid() const { return resolvedFbo == 0; }
 
     RenderRegion viewport{};
     uint32_t width = 0, height = 0;
@@ -51,6 +52,7 @@ struct GlRenderTargetPool
     GlRenderTargetPool(uint32_t maxWidth, uint32_t maxHeight, GlStateCache& state);
     ~GlRenderTargetPool();
 
+    GlRenderTarget* getScratch(uint32_t w, uint32_t h);
     GlRenderTarget* getRenderTarget(const RenderRegion& vp, GLuint resolveId = 0);
 
 private:
@@ -58,6 +60,7 @@ private:
     uint32_t maxWidth = 0;
     uint32_t maxHeight = 0;
     Array<GlRenderTarget*> pool;
+    GlRenderTarget* scratch = nullptr;
 };
 
 #endif  //_TVG_GL_RENDER_RENDER_TARGET_H_

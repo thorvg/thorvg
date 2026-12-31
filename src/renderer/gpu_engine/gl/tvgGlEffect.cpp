@@ -170,6 +170,45 @@ GlRenderTask* GlEffect::render(RenderEffectMotionBlur* effect, GlRenderTarget* d
 }
 
 /************************************************************************/
+/* Feather                                                              */
+/************************************************************************/
+
+GlRenderTask* GlEffect::render(RenderEffectFeather* effect, GlRenderTarget* dstFbo, Array<GlRenderTargetPool*>& blendPool, const RenderRegion& vp, uint32_t voffset, uint32_t ioffset)
+{
+    if (!pFeatherH) pFeatherH = new GlProgram(EFFECT_VERTEX, FEATHER_HORIZONTAL);
+    if (!pFeatherV) pFeatherV = new GlProgram(EFFECT_VERTEX, FEATHER_VERTICAL);
+
+    float params[12]{};
+    auto grid = effect->grid(vp, params);
+    auto scratch = blendPool[0]->getScratch(grid.w(), vp.h());
+    auto task = new GlFeatherTask(pFeatherH, pFeatherV, dstFbo, scratch);
+    task->secondary = blendPool[1]->getScratch(grid.w(), vp.h());
+    auto offset = gpuBuffer->push(params, sizeof(params), true);
+    auto setup = [&](GlRenderTask& pass, int w, int h) {
+        pass.setViewport({0, 0, w, h});
+        pass.addBindResource({0, GlShaderUniformBlock::Params, gpuBuffer->getBufferId(), offset, sizeof(params)});
+        pass.addBindResource({0, dstFbo->colorTex, GlShaderUniform::SourceTexture});
+        pass.addVertexLayout({0, 2, 2 * sizeof(float), voffset, GL_FLOAT, GL_FALSE, gpuBuffer->getBufferId()});
+        pass.setDrawRange(ioffset, 6);
+    };
+    auto coarse = grid.sw() < vp.sw() || grid.sh() < vp.sh();
+    setup(task->horizontal, grid.sw(), vp.sh());
+    auto& vertical = coarse ? task->vertical : *task;
+    setup(vertical, grid.sw(), grid.sh());
+    vertical.addBindResource({1, scratch->colorTex, GlShaderUniform::BlurTexture});
+    vertical.addBindResource({2, task->secondary->colorTex, GlShaderUniform::DestinationTexture});
+    if (coarse) {
+        task->coarse = blendPool[2]->getScratch(grid.w(), grid.h());
+        params[8] = 1.0f;  // Reconstruct from the reduced grid.
+        offset = gpuBuffer->push(params, sizeof(params), true);
+        setup(*task, vp.sw(), vp.sh());
+        task->addBindResource({1, task->coarse->colorTex, GlShaderUniform::BlurTexture});
+        task->addBindResource({2, task->coarse->colorTex, GlShaderUniform::DestinationTexture});
+    }
+    return task;
+}
+
+/************************************************************************/
 /* DropShadow                                                           */
 /************************************************************************/
 
@@ -367,6 +406,7 @@ GlRenderTask* GlEffect::render(RenderEffect* effect, GlRenderTarget* dstFbo, Arr
 void GlEffect::update(RenderEffect* effect, const Matrix& transform)
 {
     switch (effect->type) {
+        case SceneEffect::Feather: static_cast<RenderEffectFeather*>(effect)->update(transform); break;
         case SceneEffect::MotionBlur: update(static_cast<RenderEffectMotionBlur*>(effect), transform); break;
         case SceneEffect::GaussianBlur: update(static_cast<RenderEffectGaussianBlur*>(effect), transform); break;
         case SceneEffect::DropShadow : update(static_cast<RenderEffectDropShadow*>(effect), transform); break;
@@ -381,6 +421,7 @@ void GlEffect::update(RenderEffect* effect, const Matrix& transform)
 bool GlEffect::region(RenderEffect* effect)
 {
     switch (effect->type) {
+        case SceneEffect::Feather: return true;
         case SceneEffect::MotionBlur: return region(static_cast<RenderEffectMotionBlur*>(effect));
         case SceneEffect::GaussianBlur: return region(static_cast<RenderEffectGaussianBlur*>(effect));
         case SceneEffect::DropShadow : return region(static_cast<RenderEffectDropShadow*>(effect));
@@ -401,7 +442,9 @@ bool GlEffect::render(RenderEffect* effect, GlRenderPass* pass, Array<GlRenderTa
     auto ioffset = gpuBuffer->pushIndex((void*)idata, sizeof(idata));
     GlRenderTask* output = nullptr;
 
-    if (effect->type == SceneEffect::MotionBlur) {
+    if (effect->type == SceneEffect::Feather) {
+        output = render(static_cast<RenderEffectFeather*>(effect), pass->fbo, blendPool, vp, voffset, ioffset);
+    } else if (effect->type == SceneEffect::MotionBlur) {
         output = render(static_cast<RenderEffectMotionBlur*>(effect), pass->fbo, blendPool, vp, voffset, ioffset);
     } else if (effect->type == SceneEffect::GaussianBlur) {
         output = render(static_cast<RenderEffectGaussianBlur*>(effect), pass->fbo, blendPool, vp, voffset, ioffset);
@@ -427,6 +470,8 @@ GlEffect::~GlEffect()
 {
     delete(pBlurV);
     delete(pBlurH);
+    delete (pFeatherH);
+    delete (pFeatherV);
     delete(pDropShadow);
     delete (pMotionBlur);
     delete(pFill);

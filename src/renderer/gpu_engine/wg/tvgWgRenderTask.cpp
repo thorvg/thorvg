@@ -89,7 +89,9 @@ void WgPaintTask::run(WgContext& context, WgCompositor& compositor)
 void WgSceneTask::stage(WgCompositor& compositor)
 {
     if (targetState.bounds.invalid()) return;
-    compositor.requestScene(targetState, composeMesh, effectMesh, dstScene ? &dstScene->targetState : nullptr, maskScene ? &maskScene->targetState : nullptr, !effects.empty());
+    // Feather generates its full-screen triangle from the vertex index.
+    auto needsQuad = effects.count > 1 || (!effects.empty() && effects[0]->type != SceneEffect::Feather);
+    compositor.requestScene(targetState, composeMesh, effectMesh, dstScene ? &dstScene->targetState : nullptr, maskScene ? &maskScene->targetState : nullptr, needsQuad);
     // stage all resources used by the scene tree
     for (auto& task : children) {
         task->stage(compositor);
@@ -137,6 +139,7 @@ void WgSceneTask::runChildren(WgContext& context, WgCompositor& compositor)
 void WgSceneTask::runEffect(WgContext& context, WgCompositor& compositor, const RenderEffect* effect)
 {
     switch (effect->type) {
+        case SceneEffect::Feather: compositor.feather(context, targetState, static_cast<const RenderEffectFeather*>(effect)); break;
         case SceneEffect::GaussianBlur: compositor.gaussianBlur(context, targetState, (RenderEffectGaussianBlur*)effect, effectMesh); break;
         case SceneEffect::DropShadow: compositor.dropShadow(context, targetState, (RenderEffectDropShadow*)effect, effectMesh); break;
         case SceneEffect::Fill: compositor.fillEffect(context, targetState, (RenderEffectFill*)effect, effectMesh); break;

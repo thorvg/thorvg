@@ -921,6 +921,9 @@ void GlRenderer::prepare(RenderEffect* effect, const Matrix& transform)
     if (mBlendPool.count < 2) mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
 
     mEffect.update(effect, transform);
+    if (effect->type == SceneEffect::Feather && effect->valid && static_cast<const RenderEffectFeather*>(effect)->spacing > 1.0f && mBlendPool.count < 3) {
+        mBlendPool.push(new GlRenderTargetPool(surface.w, surface.h, mStateCache));
+    }
 }
 
 

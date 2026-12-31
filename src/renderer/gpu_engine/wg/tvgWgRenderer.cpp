@@ -663,6 +663,8 @@ void WgRenderer::prepare(RenderEffect* effect, const Matrix& transform)
         rdata->update(mContext, (RenderEffectTritone*)effect);
     } else if (effect->type == SceneEffect::MotionBlur) {
         rdata->update(mContext, (RenderEffectMotionBlur*)effect, transform);
+    } else if (effect->type == SceneEffect::Feather) {
+        static_cast<RenderEffectFeather*>(effect)->update(transform);
     } else {
         TVGERR("WG_ENGINE", "Missing effect type? = %d", (int) effect->type);
         return;
@@ -672,6 +674,7 @@ void WgRenderer::prepare(RenderEffect* effect, const Matrix& transform)
 
 bool WgRenderer::region(RenderEffect* effect)
 {
+    if (effect->type == SceneEffect::Feather) return true;
     auto rdata = (WgRenderEffect*)effect->rd;
 
     if (effect->type == SceneEffect::GaussianBlur) {

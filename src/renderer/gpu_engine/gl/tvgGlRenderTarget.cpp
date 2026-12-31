@@ -34,11 +34,6 @@ void GlRenderTarget::init(GlStateCache& state, uint32_t width, uint32_t height, 
 {
     if (width == 0 || height == 0) return;
 
-    this->state = &state;
-    this->width = width;
-    this->height = height;
-
-    //TODO: fbo is used. maybe we can consider the direct rendering with resolveId as well.
     GL_CHECK(glGenFramebuffers(1, &fbo));
 
     state.bindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -58,8 +53,17 @@ void GlRenderTarget::init(GlStateCache& state, uint32_t width, uint32_t height, 
     GL_CHECK(glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, colorBuffer));
     GL_CHECK(glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depthStencilBuffer));
 
-    // resolve target
-    GL_CHECK(glGenTextures(1, &colorTex));
+    initResolve(state, width, height, resolveId);
+}
+
+void GlRenderTarget::initResolve(GlStateCache& state, uint32_t width, uint32_t height, GLint resolveId)
+{
+    this->state = &state;
+    this->width = width;
+    this->height = height;
+
+    // Resizing scratch storage must preserve the texture ID held by queued draw tasks.
+    if (!colorTex) GL_CHECK(glGenTextures(1, &colorTex));
 
     state.bindTexture2D(TVG_GL_TEXTURE_SETUP_UNIT, colorTex);
     GL_CHECK(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
@@ -71,6 +75,7 @@ void GlRenderTarget::init(GlStateCache& state, uint32_t width, uint32_t height, 
 
     state.bindTexture2D(TVG_GL_TEXTURE_SETUP_UNIT, 0);
 
+    if (resolvedFbo) return;
     GL_CHECK(glGenFramebuffers(1, &resolvedFbo));
     state.bindFramebuffer(GL_FRAMEBUFFER, resolvedFbo);
     GL_CHECK(glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0));
@@ -80,7 +85,7 @@ void GlRenderTarget::init(GlStateCache& state, uint32_t width, uint32_t height, 
 
 void GlRenderTarget::reset()
 {
-    if (fbo == 0) return;
+    if (invalid()) return;
 
     state->bindFramebuffer(GL_FRAMEBUFFER, 0);
     GL_CHECK(glDeleteFramebuffers(1, &fbo));
@@ -97,9 +102,23 @@ GlRenderTargetPool::GlRenderTargetPool(uint32_t maxWidth, uint32_t maxHeight, Gl
 
 GlRenderTargetPool::~GlRenderTargetPool()
 {
+    delete (scratch);
     for (uint32_t i = 0; i < pool.count; i++) {
         delete pool[i];
     }
+}
+
+GlRenderTarget* GlRenderTargetPool::getScratch(uint32_t w, uint32_t h)
+{
+    // Feather addresses texels directly. Keep one texture per pass and grow it
+    // in blocks to avoid caching every grid size or reallocating on every frame.
+    if (!scratch) scratch = new GlRenderTarget;
+    if (scratch->width < w || scratch->height < h) {
+        auto width = std::min(maxWidth, (std::max(w, scratch->width) + 63u) & ~63u);
+        auto height = std::min(maxHeight, (std::max(h, scratch->height) + 63u) & ~63u);
+        scratch->initResolve(state, width, height, 0);
+    }
+    return scratch;
 }
 
 uint32_t alignPow2(uint32_t value)

@@ -74,6 +74,9 @@ struct WgPipelines
     WGPURenderPipeline effectTint{};
     WGPURenderPipeline effectTritone{};
     WGPURenderPipeline effectMotionBlur{};
+    WGPURenderPipeline effectFeatherHorz{};
+    WGPURenderPipeline effectFeatherVert{};
+    WGPURenderPipeline effectFeatherUp{};
 
     WGPURenderPipeline solidBlend(WgContext& context, BlendMethod method);
     WGPURenderPipeline radialBlend(WgContext& context, BlendMethod method);
@@ -82,6 +85,7 @@ struct WgPipelines
     WGPURenderPipeline clippedStroke(WgContext& context, WgRenderSettingsType type);
     WGPURenderPipeline imageBlend(WgContext& context, BlendMethod method);
     WGPURenderPipeline sceneBlend(WgContext& context, BlendMethod method);
+    void prepareFeather(WgContext& context);
     void initialize(WgContext& context);
     void release(WgContext& context);
 
@@ -137,7 +141,7 @@ private:
     WGPUPipelineLayout createPipelineLayout(WGPUDevice device, WGPUBindGroupLayout* bindGroupLayouts, const uint32_t bindGroupLayoutsCount);
     WGPURenderPipeline createRenderPipeline(WGPUDevice device, const char* pipelineLabel, WGPUShaderModule shaderModule, const char* vsEntryPoint, const char* fsEntryPoint,
                                             WGPUPipelineLayout pipelineLayout, WGPUVertexBufferLayout* vertexBufferLayouts, const uint32_t vertexBufferLayoutsCount, WGPUColorWriteMask writeMask,
-                                            WGPUTextureFormat colorTargetFormat, WGPUBlendState blendState, WGPUDepthStencilState depthStencilState, WGPUMultisampleState multisampleState);
+                                            WGPUTextureFormat colorTargetFormat, WGPUBlendState blendState, WGPUDepthStencilState depthStencilState, WGPUMultisampleState multisampleState, bool dual = false);
     WGPURenderPipeline createBlendPipeline(WgContext& context, const char* pipelineLabel, WGPUShaderModule shaderModule, WGPUShaderModule& shaderModuleBlend, const char* shaderBlendLabel, const char* shaderBlendCode, BlendMethod method, WGPUPipelineLayout pipelineLayout, WGPUPipelineLayout pipelineLayoutBlend,
                                            WGPUVertexBufferLayout* vertexBufferLayouts, const uint32_t vertexBufferLayoutsCount, WGPUCompareFunction stencilCompare);
     void releaseRenderPipeline(WGPURenderPipeline& renderPipeline);
