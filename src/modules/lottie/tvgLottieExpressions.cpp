@@ -1544,8 +1544,10 @@ jerry_value_t LottieExpressions::evaluate(float frameNo, LottieExpression* exp)
     jerry_object_set_native_ptr(context.thisProperty, nullptr, exp->property);
     _buildProperty(frameNo, context.thisProperty, exp);
 
-    //expansions per object type
-    if (exp->object->type == LottieObject::Transform) _buildTransform(context.global, frameNo, static_cast<LottieTransform*>(exp->object));
+    // the layer transform. all expressions share the global, so it must not keep the previous one.
+    auto transform = jerry_object_get_sz(context.thisLayer, "transform");
+    jerry_object_set_sz(context.global, "transform", transform);
+    jerry_value_free(transform);
 
     //evaluate the code
     auto eval = jerry_eval((jerry_char_t *) exp->code, strlen(exp->code), JERRY_PARSE_NO_OPTS);
