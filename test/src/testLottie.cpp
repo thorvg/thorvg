@@ -25,6 +25,7 @@
 #ifdef THORVG_LOTTIE_LOADER_SUPPORT
     #include <thorvg_lottie.h>
 #endif
+#include <algorithm>
 #include <fstream>
 #include <cstring>
 #include <thread>
@@ -479,6 +480,40 @@ TEST_CASE("Lottie Embedded Fonts Share", "[tvgLottie]")
     }
     REQUIRE(Initializer::term() == Result::Success);
 }
+
+#if defined(THORVG_JPG_LOADER_SUPPORT) && defined(THORVG_FILE_IO_SUPPORT)
+TEST_CASE("Lottie Shared Image On Workers", "[tvgLottie]")
+{
+    // Two layers of the same image: the second one duplicates the picture, so the worker building
+    // the scene waits for the image. The animations share the image loader as well.
+    const string json = R"({"v":"5.7.0","fr":30,"ip":0,"op":30,"w":100,"h":100,"assets":[{"id":"img","w":100,"h":100,"e":0,"u":"","p":"test.jpg"}],"layers":[{"ty":2,"ind":1,"ip":0,"op":30,"st":0,"refId":"img","ks":{}},{"ty":2,"ind":2,"ip":0,"op":30,"st":0,"refId":"img","ks":{"s":{"a":0,"k":[50,50]}}}]})";
+
+    vector<uint32_t> expected;
+    for (auto threads : {0, 1, 4}) {
+        REQUIRE(Initializer::init(threads) == Result::Success);
+        {
+            vector<uint32_t> buffer(100 * 100);
+            auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+            REQUIRE(canvas->target(buffer.data(), 100, 100, 100, ColorSpace::ARGB8888) == Result::Success);
+
+            vector<unique_ptr<Animation>> animations;
+            for (int i = 0; i < 8; ++i) {
+                animations.emplace_back(Animation::gen());
+                auto picture = animations.back()->picture();
+                REQUIRE(picture->load(json.c_str(), json.size(), "lottie+json", TEST_DIR, true) == Result::Success);
+                REQUIRE(canvas->add(picture) == Result::Success);
+            }
+            REQUIRE(canvas->draw() == Result::Success);
+            REQUIRE(canvas->sync() == Result::Success);
+
+            if (threads == 0) expected = buffer;
+            REQUIRE(count(buffer.begin(), buffer.end(), 0u) == 0);
+            REQUIRE(buffer == expected);
+        }
+        REQUIRE(Initializer::term() == Result::Success);
+    }
+}
+#endif
 
 #ifdef THORVG_LOTTIE_EXPRESSIONS_SUPPORT
 TEST_CASE("Lottie Expressions Thread Reuse", "[tvgLottie]")
