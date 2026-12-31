@@ -46,7 +46,7 @@ GlGpuBuffer::GlGpuBuffer()
     assert(mGlBufferId != 0);
 }
 
-GlGpuBuffer::~GlGpuBuffer()
+void GlGpuBuffer::release()
 {
     GL_CHECK(glDeleteBuffers(1, &mGlBufferId));
 }
@@ -60,8 +60,11 @@ GlStageBuffer::GlStageBuffer()
     GL_CHECK(glGenVertexArrays(1, &mVao));
 }
 
-GlStageBuffer::~GlStageBuffer()
+void GlStageBuffer::release()
 {
+    mGpuBuffer.release();
+    mGpuAuxBuffer.release();
+    mGpuIndexBuffer.release();
     glDeleteVertexArrays(1, &mVao);
 }
 

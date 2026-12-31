@@ -24,6 +24,11 @@
 #include <thread>
 #include <vector>
 #include <thorvg.h>
+#if defined(__APPLE__) && defined(THORVG_WG_TEST_SUPPORT)
+    #include <objc/message.h>
+    #include <objc/runtime.h>
+    #include <webgpu/wgpu.h>
+#endif
 #include "config.h"
 #include "testFramework.h"
 #include "testGlEngine.h"
@@ -504,6 +509,49 @@ TEST_CASE("GL Synchronized Drawing", "[tvgGlCanvas]")
     REQUIRE(Initializer::term() == Result::Success);
 }
 
+#if defined(__APPLE__) && defined(THORVG_LOTTIE_LOADER_SUPPORT) && defined(THORVG_FILE_IO_SUPPORT)
+TEST_CASE("GL Animation outlives its canvas", "[tvgGlCanvas]")
+{
+    TestGLEngine engine;
+    REQUIRE(engine.context != nullptr);
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto animation = unique_ptr<Animation>(Animation::gen());
+        REQUIRE(animation);
+        auto picture = animation->picture();
+        REQUIRE(picture->load(TEST_DIR"/test.lot") == Result::Success);
+        REQUIRE(picture->size(engine.width, engine.height) == Result::Success);
+
+        auto canvas = unique_ptr<GlCanvas>(GlCanvas::gen());
+        REQUIRE(canvas);
+        engine.target(canvas.get());
+        REQUIRE(canvas->add(picture) == Result::Success);
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(canvas->remove(picture) == Result::Success);
+        canvas.reset();
+
+        // The app owns the context and keeps it current after the preview closes.
+        REQUIRE(CGLGetCurrentContext() == engine.context);
+        glBindFramebuffer(GL_FRAMEBUFFER, engine.fbo);
+        REQUIRE(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+        GLint before = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &before);
+        REQUIRE(before != 0);
+        REQUIRE(before == static_cast<GLint>(engine.fbo));
+
+        // Releasing the picture's last owner must leave the app's draw target intact.
+        animation.reset();
+        REQUIRE(CGLGetCurrentContext() == engine.context);
+        GLint after = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &after);
+        CHECK(after == before);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+#endif
+
 TEST_CASE("GL Viewport", "[tvgGlCanvas]")
 {
     TestGLEngine engine;
@@ -667,6 +715,63 @@ TEST_CASE("WG Synchronized Drawing", "[tvgWgCanvas]")
     }
     REQUIRE(Initializer::term() == Result::Success);
 }
+
+#if defined(__APPLE__) && defined(THORVG_LOTTIE_LOADER_SUPPORT) && defined(THORVG_FILE_IO_SUPPORT)
+TEST_CASE("WG Animation outlives its canvas", "[tvgWgCanvas]")
+{
+    TestWgEngine engine;
+
+    // A texture target never acquires a frame from a presentation surface.
+    auto create = reinterpret_cast<id (*)(Class, SEL)>(objc_msgSend);
+    auto release = reinterpret_cast<void (*)(id, SEL)>(objc_msgSend);
+    auto layer = create(objc_getClass("CAMetalLayer"), sel_registerName("new"));
+    REQUIRE(layer);
+    WGPUSurfaceSourceMetalLayer source{};
+    source.chain.sType = WGPUSType_SurfaceSourceMetalLayer;
+    source.layer = layer;
+    WGPUSurfaceDescriptor desc{};
+    desc.nextInChain = &source.chain;
+    auto surface = wgpuInstanceCreateSurface(engine.instance, &desc);
+    REQUIRE(surface);
+
+    auto textures = [&engine] {
+        WGPUGlobalReport report{};
+        wgpuGenerateReport(engine.instance, &report);
+        return report.hub.textures.numKeptFromUser;
+    };
+
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        auto animation = unique_ptr<Animation>(Animation::gen());
+        REQUIRE(animation);
+        auto picture = animation->picture();
+        REQUIRE(picture->load(TEST_DIR"/test.lot") == Result::Success);
+        REQUIRE(picture->size(engine.width, engine.height) == Result::Success);
+
+        auto canvas = unique_ptr<WgCanvas>(WgCanvas::gen());
+        REQUIRE(canvas);
+        WgCanvas::Context context{engine.instance, engine.adapter, engine.device};
+        REQUIRE(canvas->target(context, surface, engine.width, engine.height, engine.colorSpace) == Result::Success);
+        REQUIRE(canvas->add(picture) == Result::Success);
+        REQUIRE(canvas->draw(true) == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+        REQUIRE(wgpuSurfacePresent(surface) == WGPUStatus_Success);
+        REQUIRE(canvas->remove(picture) == Result::Success);
+
+        // The canvas must release the surface texture while the animation is still alive.
+        auto before = textures();
+        canvas.reset();
+        auto after = textures();
+        CHECK(after < before);
+
+        // On failure, release the animation first so wgpu-native won't abort the suite.
+        if (after >= before) animation.reset();
+        wgpuSurfaceRelease(surface);
+    }
+    release(layer, sel_registerName("release"));
+    REQUIRE(Initializer::term() == Result::Success);
+}
+#endif
 
 TEST_CASE("WG Viewport", "[tvgWgCanvas]")
 {

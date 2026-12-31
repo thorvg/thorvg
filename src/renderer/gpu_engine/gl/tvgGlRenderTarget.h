@@ -40,7 +40,6 @@ struct GlRenderTarget
     GLuint resolvedFbo = 0, fbo = 0, colorTex = 0;
 
 private:
-    GlStateCache* state = nullptr;
     GLuint colorBuffer = 0;
     GLuint depthStencilBuffer = 0;
 };

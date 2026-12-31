@@ -57,8 +57,7 @@ bool GlDrawable::prepare(RenderUpdateFlag& updateFlags, const Point& viewSize, u
 
 void GlImage::destroy(GlRenderer& renderer)
 {
-    if (texId && (stamp == renderer.textures.stamp))
-        renderer.disposeTexture(renderer.textures.release(surface, filter, texId));
+    if (texId) renderer.disposeTexture(*this);
 }
 
 static bool _packGradientBlock(float* stopInfo, float* stopPoints, float* stopColors, const Fill::ColorStop* stops, uint32_t stopCnt, FillSpread spread, float alpha)
@@ -101,11 +100,12 @@ static bool _skipRender(const Array<RenderData>& clips)
     return false;
 }
 
-void GlRenderer::disposeTexture(GLuint texId)
+void GlRenderer::disposeTexture(const GlImage& image)
 {
-    if (!texId) return;
     ScopedLock lock(mDisposed.key);
-    mDisposed.textures.push(texId);
+    if (image.stamp != textures.stamp) return;
+    auto id = textures.release(image.surface, image.filter, image.texId);
+    if (id) mDisposed.textures.push(id);
 }
 
 void GlRenderer::clearDisposes()
@@ -162,13 +162,21 @@ GlRenderer::GlRenderer() : mEffect(GlEffect(&mGpuBuffer))
 }
 
 
-GlRenderer::~GlRenderer()
+void GlRenderer::detach()
 {
     if (mContext) currentContext();
+    ScopedLock lock(mDisposed.key);
     flush();
     textures.clear();
     mPrograms.release();
+    mEffect.release();
+    mGpuBuffer.release();
+    mContext = nullptr;
+}
 
+
+GlRenderer::~GlRenderer()
+{
     _rendererMtx.lock();
     --_rendererCnt;
     _rendererMtx.unlock();

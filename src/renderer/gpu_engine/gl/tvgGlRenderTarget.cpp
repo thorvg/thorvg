@@ -34,7 +34,6 @@ void GlRenderTarget::init(GlStateCache& state, uint32_t width, uint32_t height, 
 {
     if (width == 0 || height == 0) return;
 
-    this->state = &state;
     this->width = width;
     this->height = height;
 
@@ -82,7 +81,6 @@ void GlRenderTarget::reset()
 {
     if (fbo == 0) return;
 
-    state->bindFramebuffer(GL_FRAMEBUFFER, 0);
     GL_CHECK(glDeleteFramebuffers(1, &fbo));
     GL_CHECK(glDeleteRenderbuffers(1, &colorBuffer));
     GL_CHECK(glDeleteRenderbuffers(1, &depthStencilBuffer));

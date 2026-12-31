@@ -423,7 +423,7 @@ GlEffect::GlEffect(GlStageBuffer* buffer) : gpuBuffer(buffer)
 }
 
 
-GlEffect::~GlEffect()
+void GlEffect::release()
 {
     delete(pBlurV);
     delete(pBlurH);

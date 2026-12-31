@@ -227,8 +227,6 @@ WgCanvas::WgCanvas() = default;
 WgCanvas::~WgCanvas()
 {
 #ifdef THORVG_WG_ENGINE_SUPPORT
-    static_cast<WgRenderer*>(pImpl->renderer)->target({}, nullptr, 0, 0, ColorSpace::Unknown);
-
     WgRenderer::term();
 #endif
 }

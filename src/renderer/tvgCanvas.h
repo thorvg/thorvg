@@ -45,6 +45,8 @@ struct Canvas::Impl
         //make it sure any deferred jobs
         renderer->sync();
         scene->unref();
+        //Paints can outlive the canvas and its external GPU target.
+        renderer->detach();
         if (renderer->unref() == 0) delete(renderer);
     }
 
