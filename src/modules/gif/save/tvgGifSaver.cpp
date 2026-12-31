@@ -44,34 +44,41 @@ void GifSaver::run(unsigned tid)
     canvas->add(bg);
     canvas->add(animation->picture());
 
-    //use the default fps
-    if (fps > 60.0f) fps = 60.0f;   // just in case
-    else if (tvg::zero(fps) || fps < 0.0f) {
-        fps = (animation->totalFrame() / animation->duration());
-    }
+    auto duration = animation->duration();
 
-    auto delay = (1.0f / fps);
+    //use the default fps
+    if (tvg::zero(fps) || fps < 0.0f) fps = animation->totalFrame() / duration;
+
+    // gif delays are in 1/100 sec and many viewers slow down any delay below 2
+    if (fps > 50.0f) fps = 50.0f;
+
+    // spread the frames evenly over the whole duration, the margin absorbs the float error
+    auto frames = static_cast<uint32_t>(duration * fps + 0.001f);
+    if (frames == 0) frames = 1;
+
     auto transparent = bg ? false : true;
 
     GifWriter writer;
-    if (!gifBegin(&writer, path, w, h, uint32_t(delay * 100.f))) {
+    if (!gifBegin(&writer, path, w, h, 1)) {
         TVGERR("GIF_SAVER", "Failed gif encoding");
         return;
     }
 
-    auto duration = animation->duration();
+    auto begin = 0u;  // in 1/100 sec
 
-    for (auto p = 0.0f; p < duration; p += delay) {
-        auto frameNo = animation->totalFrame() * (p / duration);
-        animation->frame(frameNo);
+    for (auto i = 0u; i < frames; ++i) {
+        animation->frame(animation->totalFrame() * i / frames);
         canvas->update();
         if (canvas->draw(true) == tvg::Result::Success) {
             canvas->sync();
         }
-        if (!gifWriteFrame(&writer, reinterpret_cast<uint8_t*>(buffer), w, h, uint32_t(delay * 100.0f), transparent)) {
+        // round the frame end, not the delay, so that the error doesn't pile up
+        auto end = static_cast<uint32_t>(duration * 100.0f * (i + 1) / frames + 0.5f);
+        if (!gifWriteFrame(&writer, reinterpret_cast<uint8_t*>(buffer), w, h, end - begin, transparent)) {
             TVGERR("GIF_SAVER", "Failed gif encoding");
             break;
         }
+        begin = end;
     }
 
     if (!gifEnd(&writer)) TVGERR("GIF_SAVER", "Failed gif encoding");
@@ -126,6 +133,12 @@ Result GifSaver::save(Animation* animation, Paint* bg, const char* filename, TVG
 
     if (vsize[0] < 1.0f || vsize[1] < 1.0f) {
         TVGLOG("GIF_SAVER", "Saving animation(%p) has zero view size.", animation);
+        return Result::InsufficientCondition;
+    }
+
+    // e.g. a lottie whose out point is before its in point
+    if (animation->duration() <= 0.0f) {
+        TVGLOG("GIF_SAVER", "Saving animation(%p) has no duration.", animation);
         return Result::InsufficientCondition;
     }
 

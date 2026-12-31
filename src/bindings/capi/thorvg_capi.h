@@ -2953,6 +2953,7 @@ TVG_API Tvg_Result tvg_saver_save_paint(Tvg_Saver saver, Tvg_Paint paint, const 
  * @retval TVG_RESULT_UNKNOWN Unknown if attempting to save an empty paint.
  *
  * @note A higher frames per second (FPS) would result in a larger file size. It is recommended to use the default value.
+ * @note GIF files are limited to 50 FPS, a higher value is lowered to it.
  * @note Saving can be asynchronous if the assigned thread number is greater than zero. To guarantee the saving is done, call tvg_saver_sync() afterwards.
  *
  * @see tvg_saver_sync()
