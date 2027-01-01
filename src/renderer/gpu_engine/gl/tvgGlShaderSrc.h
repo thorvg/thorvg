@@ -57,6 +57,7 @@ extern const char* BLEND_IMAGE_FRAG_HEADER;
 extern const char* BLEND_SCENE_FRAG_HEADER;
 extern const char* BLEND_SHAPE_SOLID_FRAG_HEADER;
 extern const char* BLEND_SHAPE_GRADIENT_FRAG_HEADER;
+extern const char* BLEND_SHAPE_SOURCE_OVER;
 
 extern const char* BLEND_FRAG_LUM_HELPER;
 extern const char* BLEND_FRAG_SAT_HELPER;

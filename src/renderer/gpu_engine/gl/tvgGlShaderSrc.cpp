@@ -575,42 +575,27 @@ const char* BLIT_FRAG_SHADER = TVG_COMPOSE_SHADER(
     }
 );
 
-// SW parity map for blend sources:
-// - Solid shape: SW calls blender(srcPremul, dst) directly.
-//   Keep premultiplied source and bypass postProcess.
-// - Image/Scene: SW uses blender(unpremul(src), dst), then interpolates by src alpha/opacity.
-//   Keep unpremultiplied source + postProcess mix for these headers.
+// Blending needs straight RGB. Source-over uses the premultiplied color.
 const char* BLEND_SHAPE_SOLID_FRAG_HEADER = R"(
-layout(std140) uniform BlendRegion {
-    vec4 region;
-} uBlendRegion;
-
-uniform sampler2D uDstTexture;
-
 in vec4 vColor;
-out vec4 FragColor;
 
-vec3 One = vec3(1.0, 1.0, 1.0);
-struct FragData { vec3 Sc; float Sa; float So; vec3 Dc; float Da; };
-FragData d;
-
-void getFragData() {
-    vec2 uv = (gl_FragCoord.xy - uBlendRegion.region.xy) / uBlendRegion.region.zw;
-    vec4 colorSrc = vColor;
-    vec4 colorDst = texture(uDstTexture, uv);
-    d.Sc = colorSrc.rgb * colorSrc.a;
-    d.Sa = colorSrc.a;
-    d.So = 1.0;
-    d.Dc = colorDst.rgb;
-    d.Da = colorDst.a;
+vec4 sourceColor(out vec3 straight) {
+    straight = vColor.rgb;
+    return vec4(vColor.rgb * vColor.a, vColor.a);
 }
-
-vec4 postProcess(vec4 R) { return R; }
 )";
 
-// Gradients use W3C blending on straight colors, followed by source-over compositing.
-// Da = 1 makes the shared blend functions return B(Cb, Cs) without backdrop weighting.
 const char* BLEND_SHAPE_GRADIENT_FRAG_HEADER = R"(
+vec4 sourceColor(out vec3 straight) {
+    vec4 color = gradientColor(vPos);
+    straight = color.rgb;
+    if (color.a > 0.0) straight /= color.a;
+    return color;
+}
+)";
+
+// Da = 1 makes the shared blend functions return B(Cb, Cs) without backdrop weighting.
+const char* BLEND_SHAPE_SOURCE_OVER = R"(
 layout(std140) uniform BlendRegion {
     vec4 region;
 } uBlendRegion;
@@ -625,13 +610,11 @@ FragData d;
 vec4 src, dst;
 
 void getFragData() {
-    src = gradientColor(vPos);
+    src = sourceColor(d.Sc);
     vec2 uv = (gl_FragCoord.xy - uBlendRegion.region.xy) / uBlendRegion.region.zw;
     dst = texture(uDstTexture, uv);
 
-    d.Sc = src.rgb;
     d.Dc = dst.rgb;
-    if (src.a > 0.0) d.Sc /= src.a;
     if (dst.a > 0.0) d.Dc /= dst.a;
     d.Da = 1.0;
 }
