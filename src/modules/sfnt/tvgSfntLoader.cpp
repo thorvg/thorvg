@@ -661,11 +661,12 @@ bool SfntLoader::metrics(const FontMetrics& fm, const char* ch, GlyphMetrics& ou
 
     // if no info, calculate it manually
     if (glyph->bbox.zero()) {
-        if (glyph->path.bounds(nullptr, glyph->bbox)) {
+        BBox bbox;
+        // an outline-less glyph (e.g. a cff space, a lone MoveTo) leaves the box unset: keep it zero
+        if (glyph->path.bounds(nullptr, bbox) && bbox.min.x <= bbox.max.x) {
             // convert y since sfnt y coordinates origin is reverted
-            auto temp = glyph->bbox.min.y;
-            glyph->bbox.min.y = -glyph->bbox.max.y;
-            glyph->bbox.max.y = -temp;
+            glyph->bbox.min = {bbox.min.x, -bbox.max.y};
+            glyph->bbox.max = {bbox.max.x, -bbox.min.y};
         }
     }
     out.min = glyph->bbox.min * scale;

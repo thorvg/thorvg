@@ -22,6 +22,7 @@
 
 #include <fstream>
 #include <cstring>
+#include <cmath>
 #include <thorvg.h>
 #include "config.h"
 #include "testFramework.h"
@@ -394,6 +395,42 @@ TEST_CASE("Load OTF Data from a file", "[tvgText]")
         REQUIRE(canvas->add(text) == Result::Success);
 
         REQUIRE(canvas->update() == Result::Success);
+        REQUIRE(canvas->sync() == Result::Success);
+    }
+    Initializer::term();
+}
+
+TEST_CASE("OTF Glyph Metrics of an Empty Glyph", "[tvgText]")
+{
+    Initializer::init();
+    {
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        uint32_t buffer[100 * 100] = {};
+        canvas->target(buffer, 100, 100, 100, ColorSpace::ARGB8888);
+
+        auto text = Text::gen();
+        REQUIRE(text);
+
+        REQUIRE(Text::load(TEST_DIR "/DMSans.otf") == Result::Success);
+        REQUIRE(text->font("DMSans") == Result::Success);
+        REQUIRE(text->size(20) == Result::Success);
+        REQUIRE(text->text(" A") == Result::Success);
+
+        // the space has no outline: its box stays empty
+        GlyphMetrics metrics;
+        REQUIRE(text->metrics(" ", metrics) == Result::Success);
+        REQUIRE(metrics.advance > 0.0f);
+        REQUIRE(metrics.min.x == 0.0f);
+        REQUIRE(metrics.max.x == 0.0f);
+
+        // and, as the first glyph, does not break the text placement
+        REQUIRE(canvas->add(text) == Result::Success);
+        REQUIRE(canvas->update() == Result::Success);
+        float x, y, w, h;
+        REQUIRE(text->bounds(&x, &y, &w, &h) == Result::Success);
+        REQUIRE(std::isfinite(x));
+        REQUIRE(w > 0.0f);
+        REQUIRE(w < 100.0f);
         REQUIRE(canvas->sync() == Result::Success);
     }
     Initializer::term();
