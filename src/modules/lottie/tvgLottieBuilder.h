@@ -192,7 +192,7 @@ private:
     bool fragmented(LottieGroup* parent, LottieObject** child, Inlist<RenderContext>& contexts, RenderContext* ctx, RenderFragment fragment);
     Shape* textShape(LottieText* text, float frameNo, const TextDocument& doc, LottieGlyph* glyph, const RenderText& ctx);
 
-    void updateStrokeEffect(LottieLayer* layer, LottieFxStroke* effect, float frameNo);
+    void updateStrokeEffect(LottieLayer* layer, LottieFxStroke* effect, float frameNo, uint8_t quality);
     void updateEffect(LottieLayer* layer, float frameNo, uint8_t quality);
     void updateLayer(LottieComposition* comp, Scene* scene, LottieLayer* layer, float frameNo);
     bool updateMatte(LottieComposition* comp, float frameNo, LottieLayer* layer);
