@@ -80,7 +80,7 @@ void GlEffect::update(RenderEffectGaussianBlur* effect, const Matrix& transform)
 }
 
 
-GlRenderTask* GlEffect::render(RenderEffectGaussianBlur* effect, GlRenderTarget* dstFbo, Array<GlRenderTargetPool*>& blendPool, const RenderRegion& vp, uint32_t voffset, uint32_t ioffset)
+GlRenderTask* GlEffect::render(RenderEffectGaussianBlur* effect, GlRenderTarget* dstFbo, Array<GlRenderTargetPool*>& blendPool, const RenderRegion& vp, uint32_t voffset, uint32_t ioffset, const RenderRegion& source)
 {
     if (!pBlurV) pBlurV = new GlProgram(EFFECT_VERTEX, GAUSSIAN_VERTICAL);
     if (!pBlurH) pBlurH = new GlProgram(EFFECT_VERTEX, GAUSSIAN_HORIZONTAL);
@@ -90,8 +90,15 @@ GlRenderTask* GlEffect::render(RenderEffectGaussianBlur* effect, GlRenderTarget*
     auto dstCopyFbo1 = blendPool[1]->getRenderTarget(vp);
 
     // add uniform data
-    float viewport[4]{0.0f, 0.0f, (float)vp.sw(), (float)vp.sh()};
-    auto blurOffset = gpuBuffer->push((GlGaussianBlur*)(effect->rd), sizeof(GlGaussianBlur), true);
+    auto blur = static_cast<GlGaussianBlur*>(effect->rd);
+    float viewport[8]{0.0f, 0.0f, (float)vp.sw(), (float)vp.sh()};
+    if (source.valid()) {
+        viewport[4] = source.xMin >= vp.xMin ? blur->extend : 0.0f;
+        viewport[5] = source.yMax <= vp.yMax ? blur->extend : 0.0f;
+        viewport[6] = source.xMax <= vp.xMax ? blur->extend : 0.0f;
+        viewport[7] = source.yMin >= vp.yMin ? blur->extend : 0.0f;
+    }
+    auto blurOffset = gpuBuffer->push(blur, sizeof(GlGaussianBlur), true);
     auto viewportOffset = gpuBuffer->push(viewport, sizeof(viewport), true);
 
     // create gaussian blur tasks
@@ -229,7 +236,7 @@ GlRenderTask* GlEffect::render(RenderEffectDropShadow* effect, GlRenderTarget* d
     auto dstCopyFbo1 = blendPool[1]->getRenderTarget(vp);
 
     // add uniform data
-    float viewport[4]{0.0f, 0.0f, (float)vp.sw(), (float)vp.sh()};
+    float viewport[8]{0.0f, 0.0f, (float)vp.sw(), (float)vp.sh()};
     GlDropShadow* params = (GlDropShadow*)(effect->rd);
     auto paramsOffset = gpuBuffer->push(params, sizeof(GlDropShadow), true);
     auto viewportOffset = gpuBuffer->push(viewport, sizeof(viewport), true);
@@ -389,7 +396,7 @@ bool GlEffect::region(RenderEffect* effect)
 }
 
 
-bool GlEffect::render(RenderEffect* effect, GlRenderPass* pass, Array<GlRenderTargetPool*>& blendPool)
+bool GlEffect::render(RenderEffect* effect, GlRenderPass* pass, Array<GlRenderTargetPool*>& blendPool, const RenderRegion& source)
 {
     if (pass->isEmpty()) return false;
     auto vp = pass->getViewport();
@@ -404,7 +411,7 @@ bool GlEffect::render(RenderEffect* effect, GlRenderPass* pass, Array<GlRenderTa
     if (effect->type == SceneEffect::MotionBlur) {
         output = render(static_cast<RenderEffectMotionBlur*>(effect), pass->fbo, blendPool, vp, voffset, ioffset);
     } else if (effect->type == SceneEffect::GaussianBlur) {
-        output = render(static_cast<RenderEffectGaussianBlur*>(effect), pass->fbo, blendPool, vp, voffset, ioffset);
+        output = render(static_cast<RenderEffectGaussianBlur*>(effect), pass->fbo, blendPool, vp, voffset, ioffset, source);
     } else if (effect->type == SceneEffect::DropShadow) {
         output = render(static_cast<RenderEffectDropShadow*>(effect), pass->fbo, blendPool, vp, voffset, ioffset);
     } else {
