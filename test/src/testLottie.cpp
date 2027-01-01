@@ -512,6 +512,64 @@ TEST_CASE("Lottie Expressions Thread Reuse", "[tvgLottie]")
     }
     REQUIRE(Initializer::term() == Result::Success);
 }
+
+TEST_CASE("Lottie Expressions Source Rect", "[tvgLottie]")
+{
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        REQUIRE(Text::load(TEST_DIR "/PublicSans-Regular.ttf") == Result::Success);
+
+        // a plate that fits the text with 24px of padding on both sides
+        const char* json = R"({"v":"5.13.0","fr":30,"ip":0,"op":30,"w":400,"h":100,
+            "fonts":{"list":[{"fName":"PublicSans-Regular","fFamily":"Public Sans","fStyle":"Regular","ascent":75}]},
+            "layers":[
+                {"ty":5,"nm":"text","ind":1,"ip":0,"op":30,"st":0,"ks":{"p":{"a":0,"k":[50,50]}},
+                 "t":{"d":{"sid":"text","k":[{"s":{"s":40,"f":"PublicSans-Regular","t":"Hi","j":0,"tr":0,"lh":48,"fc":[1,1,1]},"t":0}]},
+                      "p":{},"m":{"g":1,"a":{"a":0,"k":[0,0]}},"a":[]}},
+                {"ty":4,"nm":"plate","ind":2,"ip":0,"op":30,"st":0,"ks":{"p":{"a":0,"k":[50,50]}},
+                 "shapes":[
+                    {"ty":"rc","d":1,"r":{"a":0,"k":0},
+                     "s":{"a":0,"k":[10,10],"x":"var r = thisComp.layer('text').sourceRectAtTime(); $bm_rt = [r.width + 48, r.height];"},
+                     "p":{"a":0,"k":[0,0],"x":"var r = thisComp.layer('text').sourceRectAtTime(); $bm_rt = [r.left + r.width / 2, r.top + r.height / 2];"}},
+                    {"ty":"fl","c":{"a":0,"k":[0,0,1,1]},"o":{"a":0,"k":100}}]}]})";
+
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        uint32_t buffer[400 * 100];
+        canvas->target(buffer, 400, 400, 100, ColorSpace::ARGB8888);
+
+        auto animation = unique_ptr<LottieAnimation>(LottieAnimation::gen());
+        auto picture = animation->picture();
+        REQUIRE(picture->load(json, strlen(json), "lottie+json", nullptr, true) == Result::Success);
+        REQUIRE(canvas->add(picture) == Result::Success);
+
+        // returns the plate width after checking that it fits the text
+        auto checkPlate = [&]() {
+            REQUIRE(canvas->update() == Result::Success);
+            auto text = const_cast<Paint*>(picture->paint(Accessor::id("text")));
+            auto plate = const_cast<Paint*>(picture->paint(Accessor::id("plate")));
+            REQUIRE(text);
+            REQUIRE(plate);
+
+            float tx, ty, tw, th, px, py, pw, ph;
+            REQUIRE(text->bounds(&tx, &ty, &tw, &th) == Result::Success);
+            REQUIRE(plate->bounds(&px, &py, &pw, &ph) == Result::Success);
+            REQUIRE(px == Approx(tx - 24.0f).margin(0.5f));
+            REQUIRE(py == Approx(ty).margin(0.5f));
+            REQUIRE(pw == Approx(tw + 48.0f).margin(0.5f));
+            REQUIRE(ph == Approx(th).margin(0.5f));
+            return pw;
+        };
+
+        auto width = checkPlate();
+
+        // the plate follows the text replaced at runtime
+        auto slot = animation->gen(R"({"text":{"p":{"k":[{"s":{"s":40,"f":"PublicSans-Regular","t":"Hello World","j":0,"tr":0,"lh":48,"fc":[1,1,1]},"t":0}]}}})");
+        REQUIRE(slot > 0);
+        REQUIRE(animation->apply(slot) == Result::Success);
+        REQUIRE(checkPlate() > width);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
 #endif
 
 #endif
