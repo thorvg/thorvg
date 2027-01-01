@@ -257,6 +257,10 @@ SfntGlyphMetrics* SfntLoader::request(uint32_t code)
 {
     if (code == 0) return nullptr;
 
+    // Loaders lay out text on worker threads, so paints sharing this font may request glyphs at once.
+    // Cached items never move, so the returned pointer stays valid after unlocking.
+    ScopedLock lock(key);
+
     auto it = glyphs.find(code);
     if (it) return &it->val;
     auto& rtgm = glyphs[code];
@@ -552,7 +556,12 @@ void SfntLoader::transform(Paint* paint, FontMetrics& fm, float italicShear)
 {
     auto engine = static_cast<SfntMetrics*>(fm.engine);
     auto scale = 1.0f / fm.scale;
-    auto baseWidth = (engine->baseGlyph) ? engine->baseGlyph->bbox.w() : 0.0f;
+    auto baseWidth = 0.0f;
+    if (engine->baseGlyph) {
+        // metrics() may be filling in this glyph's bbox on another thread
+        ScopedLock lock(key);
+        baseWidth = engine->baseGlyph->bbox.w();
+    }
     Matrix m = {scale, -italicShear * scale, italicShear * baseWidth * scale, 0, scale, reader->metrics.hhea.ascent * scale, 0, 0, 1};
     paint->transform(m);
 }
@@ -658,6 +667,9 @@ bool SfntLoader::metrics(const FontMetrics& fm, const char* ch, GlyphMetrics& ou
     auto scale = (fm.fontSize * FontLoader::DPI) / reader->metrics.unitsPerEm;
     out.advance = glyph->advance * scale;
     out.bearing = glyph->lsb * scale;
+
+    // the glyph is shared by every paint using this font, which may measure it on other threads
+    ScopedLock lock(key);
 
     // if no info, calculate it manually
     if (glyph->bbox.zero()) {
