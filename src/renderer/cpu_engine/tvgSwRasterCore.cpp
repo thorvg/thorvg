@@ -57,6 +57,8 @@
     bool neonRasterABGRtoARGB(RenderSurface* surface);
     void neonRasterGaussianFilterRow(uint8_t* dst, const uint8_t* src, int32_t w, int32_t dimension, float iarr);
     void neonRasterGaussianXYFlipBlock(const uint32_t* src, uint32_t* dst, int32_t stride);
+    void neonRasterInterpolatePixels(uint32_t* dst, const uint32_t* s, const uint32_t* d, uint32_t len, uint8_t a);
+    void neonRasterStretchPixels(uint32_t* dst, const uint32_t* src, uint32_t w, const SwImageScaler::Column* columns, uint32_t len);
 #endif
 
 /************************************************************************/
@@ -146,6 +148,21 @@ void cRasterTranslucentPixels(uint32_t* dst, uint32_t* src, uint32_t len, uint8_
             auto tmp = ALPHA_BLEND(*src, opacity);
             *dst = tmp + ALPHA_BLEND(*dst, IA(tmp));
         }
+    }
+}
+
+void cRasterInterpolatePixels(uint32_t* dst, const uint32_t* s, const uint32_t* d, uint32_t len, uint8_t a)
+{
+    for (uint32_t x = 0; x < len; ++x) {
+        dst[x] = INTERPOLATE(s[x], d[x], a);
+    }
+}
+
+void cRasterStretchPixels(uint32_t* dst, const uint32_t* src, uint32_t w, const SwImageScaler::Column* columns, uint32_t len)
+{
+    for (uint32_t i = 0; i < len; ++i) {
+        auto x = columns[i].x;
+        dst[i] = INTERPOLATE(src[std::min(x + 1, w - 1)], src[x], columns[i].weight);
     }
 }
 
@@ -257,6 +274,8 @@ bool cRasterABGRtoARGB(RenderSurface* surface)
     bool (*rasterTranslucentRect)(SwSurface*, const RenderRegion&, const RenderColor&) = cRasterTranslucentRect;
     bool (*rasterABGRtoARGB)(RenderSurface*) = cRasterABGRtoARGB;
     void (*rasterGaussianFilterRow)(uint8_t*, const uint8_t*, int32_t, int32_t, float) = cRasterGaussianFilterRow;
+    void (*rasterInterpolatePixels)(uint32_t*, const uint32_t*, const uint32_t*, uint32_t, uint8_t) = cRasterInterpolatePixels;
+    void (*rasterStretchPixels)(uint32_t*, const uint32_t*, uint32_t, const SwImageScaler::Column*, uint32_t) = cRasterStretchPixels;
     void (*rasterGaussianXYFlipBlock)(const uint32_t*, uint32_t*, int32_t) = nullptr;  // A null keeps the scalar path in the caller.
 #endif
 
@@ -306,6 +325,8 @@ void rasterInit()
     rasterABGRtoARGB = neonRasterABGRtoARGB;
     rasterGaussianFilterRow = neonRasterGaussianFilterRow;
     rasterGaussianXYFlipBlock = neonRasterGaussianXYFlipBlock;
+    rasterInterpolatePixels = neonRasterInterpolatePixels;
+    rasterStretchPixels = neonRasterStretchPixels;
     TVGLOG("SW_ENGINE", "Run NEON Vectorization.");
 #endif
 }

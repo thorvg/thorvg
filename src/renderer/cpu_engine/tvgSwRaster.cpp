@@ -556,10 +556,57 @@ static bool _rasterScaledBlendingImage(SwSurface* surface, const SwImage& image,
     return true;
 }
 
+// Stretch each source line once and reuse it for all the scanlines it contributes to.
+static void _rasterBilinearImage(SwSurface* surface, const SwImage& image, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
+{
+    auto w = bbox.w();
+
+    #pragma omp parallel
+    {
+        auto buffer = tvg::malloc<uint32_t>(sizeof(uint32_t) * w * 3);
+        auto top = buffer, bottom = buffer + w, blended = buffer + w * 2;
+        const uint32_t *topSrc = nullptr, *bottomSrc = nullptr;
+
+        #pragma omp for schedule(static)
+        for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
+            SwImageScaler::Row row;
+            if (!scaler.row(bbox.xMin, y, row)) continue;
+
+            // a flipped image walks the source lines backward
+            if (row.src != topSrc && (row.src == bottomSrc || row.next == topSrc)) {
+                std::swap(top, bottom);
+                std::swap(topSrc, bottomSrc);
+            }
+            if (row.src != topSrc) {
+                rasterStretchPixels(top, row.src, image.w, row.column, w);
+                topSrc = row.src;
+            }
+
+            auto dst = surface->buf32 + y * surface->stride + bbox.xMin;
+            auto line = top;
+            if (row.weight > 0 && row.next != row.src) {
+                if (row.next != bottomSrc) {
+                    rasterStretchPixels(bottom, row.next, image.w, row.column, w);
+                    bottomSrc = row.next;
+                }
+                line = image.alphaIgnored ? dst : blended;
+                rasterInterpolatePixels(line, bottom, top, w, row.weight);
+            }
+            if (!image.alphaIgnored) rasterTranslucentPixels(dst, line, w, opacity);
+            else if (line != dst) memcpy(dst, line, sizeof(uint32_t) * w);
+        }
+        tvg::free(buffer);
+    }
+}
+
 static bool _rasterScaledImage(SwSurface* surface, const SwImage& image, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity)
 {
     // 32bits channels
     if (surface->channelSize == sizeof(uint32_t)) {
+        if (image.filter == FilterMethod::Bilinear && scaler.radius == 0 && (!image.alphaIgnored || opacity == 255)) {
+            _rasterBilinearImage(surface, image, scaler, bbox, opacity);
+            return true;
+        }
         #pragma omp parallel for
         for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
             SwImageScaler::Row row;
