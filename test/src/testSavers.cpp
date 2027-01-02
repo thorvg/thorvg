@@ -60,6 +60,60 @@ TEST_CASE("Save a lottie into gif", "[tvgSavers]") {
 }
 #endif
 
+#if defined(THORVG_GIF_SAVER_SUPPORT) && defined(THORVG_GIF_LOADER_SUPPORT) && defined(THORVG_LOTTIE_LOADER_SUPPORT)
+
+TEST_CASE("Keep the duration of a lottie in gif", "[tvgSavers]")
+{
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        struct Case
+        {
+            const char* path;
+            uint32_t fps;
+            float frames;
+        };
+
+        // 3 seconds each, test2 has 30 fps and test8 has 60 fps, which is lowered to 50 fps
+        Case cases[] = {{TEST_DIR "/test2.lot", 0, 90.0f}, {TEST_DIR "/test2.lot", 24, 72.0f}, {TEST_DIR "/test2.lot", 25, 75.0f}, {TEST_DIR "/test8.lot", 0, 150.0f}, {TEST_DIR "/test8.lot", 60, 150.0f}};
+
+        for (auto& c : cases) {
+            auto animation = Animation::gen();
+            REQUIRE(animation->picture()->load(c.path) == Result::Success);
+            REQUIRE(animation->picture()->size(20, 20) == Result::Success);
+            auto duration = animation->duration();
+
+            auto saver = unique_ptr<Saver>(Saver::gen());
+            REQUIRE(saver->save(animation, TEST_DIR "/test_saved.gif", 100, c.fps) == Result::Success);
+            REQUIRE(saver->sync() == Result::Success);
+
+            auto saved = unique_ptr<Animation>(Animation::gen());
+            REQUIRE(saved->picture()->load(TEST_DIR "/test_saved.gif") == Result::Success);
+            REQUIRE(remove(TEST_DIR "/test_saved.gif") == 0);
+            REQUIRE(saved->duration() == Approx(duration).margin(0.005f));
+            REQUIRE(saved->totalFrame() == Approx(c.frames).margin(0.001f));
+        }
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("Reject a lottie with a negative duration in gif", "[tvgSavers]")
+{
+    REQUIRE(Initializer::init() == Result::Success);
+    {
+        string json = R"({"v":"5.5.0","fr":30,"ip":90,"op":0,"w":10,"h":10,"layers":[]})";
+
+        auto animation = Animation::gen();
+        REQUIRE(animation->picture()->load(json.c_str(), json.size(), "lot", nullptr, true) == Result::Success);
+        REQUIRE(animation->duration() < 0.0f);
+
+        auto saver = unique_ptr<Saver>(Saver::gen());
+        REQUIRE(saver->save(animation, TEST_DIR "/test_saved.gif") == Result::InsufficientCondition);
+        REQUIRE(saver->sync() == Result::InsufficientCondition);
+    }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+#endif
+
 #if defined(THORVG_PNG_SAVER_SUPPORT) && defined(THORVG_CPU_ENGINE_SUPPORT)
 
 TEST_CASE("Save a shape into png", "[tvgSavers]") {

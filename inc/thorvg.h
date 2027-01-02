@@ -2883,6 +2883,7 @@ struct TVG_API Saver
      * @retval Result::Unknown if attempting to save an empty paint.
      *
      * @note A higher frames per second (FPS) would result in a larger file size. It is recommended to use the default value.
+     * @note GIF files are limited to 50 FPS, a higher value is lowered to it.
      * @note Saving can be asynchronous if the assigned thread number is greater than zero. To guarantee the saving is done, call sync() afterwards.
      *
      * @see Saver::sync()
