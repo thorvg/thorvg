@@ -15,7 +15,7 @@
 <br>
 [![Latest](https://img.shields.io/github/v/release/thorvg/thorvg?color=orange)](https://github.com/thorvg/thorvg/releases/latest)
 [![vcpkg](https://img.shields.io/vcpkg/v/thorvg?color=orange)](https://vcpkg.link/ports/thorvg)
-[![ArchLinux](https://img.shields.io/aur/version/thorvg?color=orange)](https://aur.archlinux.org/packages/thorvg)
+[![Arch Linux](https://img.shields.io/archlinux/v/extra/x86_64/thorvg?color=orange)](https://archlinux.org/packages/extra/x86_64/thorvg/)
 [![Conan](https://img.shields.io/conan/v/thorvg)](https://conan.io/center/recipes/thorvg)
 [![Fedora](https://img.shields.io/fedora/v/thorvg?color=orange)](https://src.fedoraproject.org/rpms/thorvg)
 [![MSYS2](https://img.shields.io/badge/msys2-Latest-orange)](https://packages.msys2.org/base/mingw-w64-thorvg)
@@ -26,7 +26,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/thorvg-python?color=orange)](https://pypi.org/project/thorvg-python/)
 [![Crates.io](https://img.shields.io/crates/v/thorvg?color=orange)](https://crates.io/crates/thorvg)
 [![Debian](https://img.shields.io/debian/v/libthorvg-dev/forky?color=orange)](https://packages.debian.org/forky/libthorvg-dev)
-[![Packagist](https://img.shields.io/badge/packagist-lastest-F28D1A?color=orange)](https://packagist.org/packages/php-io-extensions/thorvg)
+[![Packagist](https://img.shields.io/badge/packagist-latest-F28D1A?color=orange)](https://packagist.org/packages/php-io-extensions/thorvg)
 <br>
 
 # ThorVG
