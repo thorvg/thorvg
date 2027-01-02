@@ -26,7 +26,7 @@
 #include <cstring>
 
 static const char* shaderBlendNames[]{
-    "fs_main_Normal",
+    "fs_main",
     "fs_main_Multiply",
     "fs_main",
     "fs_main_Overlay",
@@ -62,7 +62,7 @@ static const WGPUVertexBufferLayout vertexBufferLayoutTex{.stepMode = WGPUVertex
 static const WGPUVertexBufferLayout vertexBufferLayoutAdjust{.stepMode = WGPUVertexStepMode_Instance, .arrayStride = 16, .attributeCount = 1, .attributes = &vertexAttributeAdjust};
 static const WGPUVertexBufferLayout vertexBufferLayoutMaskTex{.stepMode = WGPUVertexStepMode_Vertex, .arrayStride = 8, .attributeCount = 1, .attributes = &vertexAttributeMaskTex};
 static WGPUVertexBufferLayout vertexBufferLayoutsSolid[]{vertexBufferLayoutAdjust, vertexBufferLayoutPos, vertexBufferLayoutColor};
-static WGPUVertexBufferLayout vertexBufferLayoutsSolidBatch[]{vertexBufferLayoutAdjust, vertexBufferLayoutPos, vertexBufferLayoutColorBatch};
+static WGPUVertexBufferLayout vertexBufferLayoutsPacked[]{vertexBufferLayoutAdjust, vertexBufferLayoutPos, vertexBufferLayoutColorBatch};
 static WGPUVertexBufferLayout vertexBufferLayoutsShape[]{vertexBufferLayoutAdjust, vertexBufferLayoutPos};
 static WGPUVertexBufferLayout vertexBufferLayoutsImage[]{vertexBufferLayoutAdjust, vertexBufferLayoutPos, vertexBufferLayoutTex};
 static WGPUVertexBufferLayout vertexBufferLayoutsCompose[]{vertexBufferLayoutAdjust, vertexBufferLayoutPos, vertexBufferLayoutTex, vertexBufferLayoutMaskTex};
@@ -118,15 +118,15 @@ WGPURenderPipeline WgPipelines::createRenderPipeline(
     return wgpuDeviceCreateRenderPipeline(device, &renderPipelineDesc);
 }
 
-WGPURenderPipeline WgPipelines::createBlendPipeline(
-    WgContext& context, const char* pipelineLabel, WGPUShaderModule shaderModule, WGPUShaderModule& shaderModuleBlend, const char* shaderBlendLabel, const char* shaderBlendCode,
-    BlendMethod method, WGPUPipelineLayout pipelineLayout, WGPUPipelineLayout pipelineLayoutBlend,
-    WGPUVertexBufferLayout* vertexBufferLayouts, const uint32_t vertexBufferLayoutsCount,
-    WGPUCompareFunction stencilCompare)
+static WGPUBlendState _blendState(BlendMethod method)
 {
     WGPUBlendComponent blendComponentSrc{.operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_One, .dstFactor = WGPUBlendFactor_Zero};
     WGPUBlendState blendState{.color = blendComponentSrc, .alpha = blendComponentSrc};
     switch (method) {
+        case BlendMethod::Normal:
+            blendState.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+            blendState.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+            break;
         case BlendMethod::Screen:
         case BlendMethod::Exclusion:
             blendState.color.srcFactor = method == BlendMethod::Screen ? WGPUBlendFactor_One : WGPUBlendFactor_OneMinusDst;
@@ -137,33 +137,62 @@ WGPURenderPipeline WgPipelines::createBlendPipeline(
             blendState.color.dstFactor = WGPUBlendFactor_One;
             blendState.alpha.dstFactor = WGPUBlendFactor_One;
             break;
-        default:
-            if (!shaderModuleBlend) {
-                char shaderSourceBuff[16384];
-                strcpy(shaderSourceBuff, shaderBlendCode);
-                if (pipelineLayoutBlend == layoutGradientBlend) {
-                    strcat(shaderSourceBuff, cShaderSrc_Gradient_Blend);
-                    strcat(shaderSourceBuff, cShaderSrc_BlendSourceOver);
-                }
-                strcat(shaderSourceBuff, cShaderSrc_BlendFuncs);
-                shaderModuleBlend = createShaderModule(context.device, shaderBlendLabel, shaderSourceBuff);
-            }
-            shaderModule = shaderModuleBlend;
-            pipelineLayout = pipelineLayoutBlend;
-            break;
+        default: break;
     }
-    const WGPUDepthStencilState depthStencilState = makeDepthStencilState(
-        WGPUCompareFunction_Always, WGPUOptionalBool_False,
-        stencilCompare,
-        WGPUStencilOperation_Zero);
-    const WGPUMultisampleState multisampleState{.count = 4, .mask = 0xFFFFFFFF, .alphaToCoverageEnabled = false};
+    return blendState;
+}
 
-    return createRenderPipeline(
-        context.device, pipelineLabel,
-        shaderModule, "vs_main", shaderBlendNames[(uint32_t)method],
-        pipelineLayout, vertexBufferLayouts, vertexBufferLayoutsCount,
-        WGPUColorWriteMask_All, WGPUTextureFormat_RGBA8Unorm, blendState,
-        depthStencilState, multisampleState);
+WGPURenderPipeline WgPipelines::createBlendPipeline(
+    WgContext& context, const char* pipelineLabel, WGPUShaderModule shaderModule, WGPUShaderModule& shaderModuleBlend, const char* shaderBlendLabel, const char* shaderBlendCode,
+    BlendMethod method, WGPUPipelineLayout pipelineLayout, WGPUPipelineLayout pipelineLayoutBlend,
+    WGPUVertexBufferLayout* vertexBufferLayouts, const uint32_t vertexBufferLayoutsCount,
+    WGPUCompareFunction stencilCompare)
+{
+    if (!gpuNativeBlend(method)) {
+        if (!shaderModuleBlend) {
+            char shaderSourceBuff[16384];
+            strcpy(shaderSourceBuff, shaderBlendCode);
+            if (pipelineLayoutBlend == layoutImageBlend) strcat(shaderSourceBuff, cShaderSrc_Image);
+            if (pipelineLayoutBlend == layoutGradientBlend) {
+                strcat(shaderSourceBuff, cShaderSrc_Gradient_Blend);
+                strcat(shaderSourceBuff, cShaderSrc_BlendSourceOver);
+            }
+            strcat(shaderSourceBuff, cShaderSrc_BlendFuncs);
+            shaderModuleBlend = createShaderModule(context.device, shaderBlendLabel, shaderSourceBuff);
+        }
+        shaderModule = shaderModuleBlend;
+        pipelineLayout = pipelineLayoutBlend;
+    }
+    return createPaintPipeline(context, pipelineLabel, shaderModule, method, pipelineLayout, vertexBufferLayouts, vertexBufferLayoutsCount, stencilCompare);
+}
+
+WGPURenderPipeline WgPipelines::createPaintPipeline(WgContext& context, const char* label, WGPUShaderModule shader, BlendMethod method,
+                                                    WGPUPipelineLayout layout, WGPUVertexBufferLayout* buffers, uint32_t count, WGPUCompareFunction compare)
+{
+    auto depth = makeDepthStencilState(WGPUCompareFunction_Always, WGPUOptionalBool_False, compare, WGPUStencilOperation_Zero);
+    const WGPUMultisampleState msaa{.count = 4, .mask = 0xFFFFFFFF, .alphaToCoverageEnabled = false};
+    return createRenderPipeline(context.device, label, shader, "vs_main", shaderBlendNames[(uint32_t)method], layout, buffers, count,
+                                WGPUColorWriteMask_All, WGPUTextureFormat_RGBA8Unorm, _blendState(method), depth, msaa);
+}
+
+WGPURenderPipeline WgPipelines::batch(WgContext& context, GpuBatch::Type type, BlendMethod method)
+{
+    uint32_t index;
+    switch (method) {
+        case BlendMethod::Normal: index = 0; break;
+        case BlendMethod::Screen: index = 1; break;
+        case BlendMethod::Exclusion: index = 2; break;
+        case BlendMethod::Add: index = 3; break;
+        default: return nullptr;
+    }
+    auto& pipeline = batches[type][index];
+    if (!pipeline) {
+        auto image = type == GpuBatch::Image;
+        auto compare = type == GpuBatch::Stencil ? WGPUCompareFunction_NotEqual : WGPUCompareFunction_Always;
+        pipeline = createPaintPipeline(context, "The render pipeline batch", image ? shaderImage : shaderSolid, method,
+                                       image ? layoutImage : layoutSolid, vertexBufferLayoutsPacked, 3, compare);
+    }
+    return pipeline;
 }
 
 WGPURenderPipeline WgPipelines::solidBlend(WgContext& context, BlendMethod method)
@@ -219,7 +248,7 @@ WGPURenderPipeline WgPipelines::clippedStroke(WgContext& context, WgRenderSettin
 WGPURenderPipeline WgPipelines::imageBlend(WgContext& context, BlendMethod method)
 {
     auto index = (uint32_t)method;
-    if (!imageBlends[index]) imageBlends[index] = createBlendPipeline(context, "The render pipeline image blend", shaderImage, shaderImageBlend, "The shader blend image", cShaderSrc_Image_Blend, method, layoutImage, layoutImageBlend, vertexBufferLayoutsImage, 3, WGPUCompareFunction_NotEqual);
+    if (!imageBlends[index]) imageBlends[index] = createBlendPipeline(context, "The render pipeline image blend", shaderImage, shaderImageBlend, "The shader blend image", cShaderSrc_Image_Blend, method, layoutImage, layoutImageBlend, vertexBufferLayoutsPacked, 3, WGPUCompareFunction_NotEqual);
     return imageBlends[index];
 }
 
@@ -286,9 +315,8 @@ void WgPipelines::initialize(WgContext& context)
 
     // blend states
     WGPUBlendComponent blendComponentSrc{WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_Zero};
-    WGPUBlendComponent blendComponentNrm{WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha};
     const WGPUBlendState blendStateSrc{blendComponentSrc, blendComponentSrc};
-    const WGPUBlendState blendStateNrm{blendComponentNrm, blendComponentNrm};
+    const auto blendStateNrm = _blendState(BlendMethod::Normal);
 
     const WgBindGroupLayouts& layouts = context.layouts;
 
@@ -299,13 +327,13 @@ void WgPipelines::initialize(WgContext& context)
     // bind group layouts normal blend
     WGPUBindGroupLayout bindGroupLayoutsSolid[]{layouts.layoutBuffer1Un};
     WGPUBindGroupLayout bindGroupLayoutsGradient[]{layouts.layoutBuffer1Un, layouts.layoutBuffer1Un, layouts.layoutTexSampled};
-    WGPUBindGroupLayout bindGroupLayoutsImage[]{layouts.layoutBuffer1Un, layouts.layoutBuffer1Un, layouts.layoutTexSampled};
+    WGPUBindGroupLayout bindGroupLayoutsImage[]{layouts.layoutBuffer1Un, layouts.layoutTexSampled};
     WGPUBindGroupLayout bindGroupLayoutsScene[]{layouts.layoutTexSampled, layouts.layoutBuffer1Un};
 
     // bind group layouts custom blend
     WGPUBindGroupLayout bindGroupLayoutsSolidBlend[]{layouts.layoutBuffer1Un, layouts.layoutTexSampled};
     WGPUBindGroupLayout bindGroupLayoutsGradientBlend[]{layouts.layoutBuffer1Un, layouts.layoutBuffer1Un, layouts.layoutTexSampled, layouts.layoutTexSampled};
-    WGPUBindGroupLayout bindGroupLayoutsImageBlend[]{layouts.layoutBuffer1Un, layouts.layoutBuffer1Un, layouts.layoutTexSampled, layouts.layoutTexSampled};
+    WGPUBindGroupLayout bindGroupLayoutsImageBlend[]{layouts.layoutBuffer1Un, layouts.layoutTexSampled, layouts.layoutTexSampled};
     WGPUBindGroupLayout bindGroupLayoutsSceneBlend[]{layouts.layoutTexSampled, layouts.layoutTexSampled, layouts.layoutBuffer1Un};
 
     WGPUBindGroupLayout bindGroupLayoutsSceneCompose[]{layouts.layoutTexSampled, layouts.layoutTexSampled};
@@ -356,13 +384,13 @@ void WgPipelines::initialize(WgContext& context)
     // layouts normal blend
     layoutSolid = createPipelineLayout(context.device, bindGroupLayoutsSolid, 1);
     layoutGradient = createPipelineLayout(context.device, bindGroupLayoutsGradient, 3);
-    layoutImage = createPipelineLayout(context.device, bindGroupLayoutsImage, 3);
+    layoutImage = createPipelineLayout(context.device, bindGroupLayoutsImage, 2);
     layoutScene = createPipelineLayout(context.device, bindGroupLayoutsScene, 2);
 
     // layouts custom blend
     layoutSolidBlend = createPipelineLayout(context.device, bindGroupLayoutsSolidBlend, 2);
     layoutGradientBlend = createPipelineLayout(context.device, bindGroupLayoutsGradientBlend, 4);
-    layoutImageBlend = createPipelineLayout(context.device, bindGroupLayoutsImageBlend, 4);
+    layoutImageBlend = createPipelineLayout(context.device, bindGroupLayoutsImageBlend, 3);
     layoutSceneBlend = createPipelineLayout(context.device, bindGroupLayoutsSceneBlend, 3);
 
     layoutSceneCompose = createPipelineLayout(context.device, bindGroupLayoutsSceneCompose, 2);
@@ -399,20 +427,12 @@ void WgPipelines::initialize(WgContext& context)
                                  WGPUColorWriteMask_All, offscreenTargetFormat, blendStateNrm, depthStencilStateShape, multisampleState);
     solidConv = createRenderPipeline(context.device, "The render pipeline solid", shaderSolid, "vs_main", "fs_main", layoutSolid, vertexBufferLayoutsSolid, 3,
                                      WGPUColorWriteMask_All, offscreenTargetFormat, blendStateNrm, depthStencilStateConv, multisampleState);
-    solidBatch = createRenderPipeline(context.device, "The render pipeline solid batch", shaderSolid, "vs_main", "fs_main", layoutSolid, vertexBufferLayoutsSolidBatch, 3,
-                                      WGPUColorWriteMask_All, offscreenTargetFormat, blendStateNrm, depthStencilStateScene, multisampleState);
-    solidStencilBatch = createRenderPipeline(context.device, "The render pipeline solid stencil batch cover", shaderSolid, "vs_main", "fs_main", layoutSolid, vertexBufferLayoutsSolidBatch, 3,
-                                             WGPUColorWriteMask_All, offscreenTargetFormat, blendStateNrm, depthStencilStateShape, multisampleState);
     radialConv = createRenderPipeline(context.device, "The render pipeline radial", shaderRadial, "vs_main", "fs_main", layoutGradient, vertexBufferLayoutsShape, 2,
                                       WGPUColorWriteMask_All, offscreenTargetFormat, blendStateNrm, depthStencilStateConv, multisampleState);
     linearConv = createRenderPipeline(context.device, "The render pipeline linear", shaderLinear, "vs_main", "fs_main", layoutGradient, vertexBufferLayoutsShape, 2,
                                       WGPUColorWriteMask_All, offscreenTargetFormat, blendStateNrm, depthStencilStateConv, multisampleState);
     conicConv = createRenderPipeline(context.device, "The render pipeline conic", shaderConic, "vs_main", "fs_main", layoutGradient, vertexBufferLayoutsShape, 2,
                                      WGPUColorWriteMask_All, offscreenTargetFormat, blendStateNrm, depthStencilStateConv, multisampleState);
-    image = createRenderPipeline(context.device, "The render pipeline image", shaderImage, "vs_main", "fs_main", layoutImage, vertexBufferLayoutsImage, 3,
-                                 WGPUColorWriteMask_All, offscreenTargetFormat, blendStateNrm, depthStencilStateShape, multisampleState);
-    imageDirect = createRenderPipeline(context.device, "The render pipeline image direct", shaderImage, "vs_main", "fs_main", layoutImage, vertexBufferLayoutsImage, 3,
-                                       WGPUColorWriteMask_All, offscreenTargetFormat, blendStateNrm, depthStencilStateScene, multisampleState);
     scene = createRenderPipeline(context.device, "The render pipeline scene", shaderScene, "vs_main", "fs_main", layoutScene, vertexBufferLayoutsImage, 3,
                                  WGPUColorWriteMask_All, offscreenTargetFormat, blendStateNrm, depthStencilStateScene, multisampleState);
 
@@ -508,16 +528,16 @@ void WgPipelines::releaseGraphicHandles(WgContext& context)
         releaseRenderPipeline(solidBlends[i]);
     }
     // pipelines normal blend
+    for (auto& group : batches) {
+        for (auto& pipeline : group)
+            releaseRenderPipeline(pipeline);
+    }
     for (auto& pipeline : strokeClip)
         releaseRenderPipeline(pipeline);
     releaseRenderPipeline(scene);
-    releaseRenderPipeline(image);
-    releaseRenderPipeline(imageDirect);
     releaseRenderPipeline(conicConv);
     releaseRenderPipeline(linearConv);
     releaseRenderPipeline(radialConv);
-    releaseRenderPipeline(solidStencilBatch);
-    releaseRenderPipeline(solidBatch);
     releaseRenderPipeline(solidConv);
     releaseRenderPipeline(conic);
     releaseRenderPipeline(linear);
