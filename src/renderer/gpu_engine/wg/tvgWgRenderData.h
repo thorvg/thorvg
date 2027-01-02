@@ -108,10 +108,10 @@ struct WgShape : WgPaint, Task
     WgMesh bboxMesh;
     BBox bbox;
     uint32_t strokeViewMatIdx;
-    RenderUpdateFlag geometryFlags;
     FillRule fillRule;
     ColorSpace colorSpace;
     uint8_t opacity;
+    bool buildFill = false;
     bool convex;
     bool strokeFirst;
     bool strokeOverlapFree;

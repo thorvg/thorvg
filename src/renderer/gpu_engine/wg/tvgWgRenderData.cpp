@@ -151,32 +151,25 @@ void WgShape::run(TVG_UNUSED unsigned tid)
     auto optimized = gpuOptimize(*rshape, transform, optPath, optStrokePath);
     auto strokeWidth = rshape->strokeWidth();
 
-    auto updatePath = geometryFlags & (RenderUpdateFlag::Transform | RenderUpdateFlag::Path);
-
-    // update fill shapes
-    if (updatePath || (geometryFlags & (RenderUpdateFlag::Color | RenderUpdateFlag::Gradient))) {
-        if (optimized == GpuOptimizeResult::SkipFill) {
-            // Too-thin fills are suppressed instead of going through thin fallback.
+    // reset() drops the fill mesh even on stroke-only updates.
+    if (buildFill && optimized != GpuOptimizeResult::SkipFill) {
+        BBox bbox;
+        // Drawable thin fills are tessellated as a minimal-width stroke.
+        if (optimized == GpuOptimizeResult::Thin && tvg::zero(strokeWidth)) {
+            WgStroker stroker(&shape.mesh, MIN_WG_STROKE_WIDTH, StrokeCap::Butt, StrokeJoin::Bevel);
+            stroker.run(optPath, true);
+            bbox = stroker.getBBox();
+            shape.setting.opacityMultiplier = MIN_WG_STROKE_ALPHA;
+        } else {
+            auto result = gpuTessellateFill(optPath, shape.mesh.vbuffer, shape.mesh.ibuffer);
+            convex = result.convex;
+            bbox = result.bbox;
+        }
+        if (shape.mesh.ibuffer.empty()) {
             shape.mesh.clear();
         } else {
-            BBox bbox;
-            // Drawable thin fills are tessellated as a minimal-width stroke.
-            if (optimized == GpuOptimizeResult::Thin && tvg::zero(strokeWidth)) {
-                WgStroker stroker(&shape.mesh, MIN_WG_STROKE_WIDTH, StrokeCap::Butt, StrokeJoin::Bevel);
-                stroker.run(optPath, true);
-                bbox = stroker.getBBox();
-                shape.setting.opacityMultiplier = MIN_WG_STROKE_ALPHA;
-            } else {
-                auto result = gpuTessellateFill(optPath, shape.mesh.vbuffer, shape.mesh.ibuffer);
-                convex = result.convex;
-                bbox = result.bbox;
-            }
-            if (shape.mesh.ibuffer.empty()) {
-                shape.mesh.clear();
-            } else {
-                shape.bbox = bbox;
-                expand(bbox);
-            }
+            shape.bbox = bbox;
+            expand(bbox);
         }
     }
     // update strokes shapes
