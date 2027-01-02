@@ -20,6 +20,7 @@
  * SOFTWARE.
  */
 
+#include <future>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -266,6 +267,52 @@ TEST_CASE("Multi-Threading", "[tvgSwCanvas]")
             t.join();
         }
     }
+    REQUIRE(Initializer::term() == Result::Success);
+}
+
+TEST_CASE("Worker Thread across Engine Restart", "[tvgSwCanvas]")
+{
+    // The canvas is destroyed on return, none is alive when the engine is terminated
+    auto render = []() {
+        auto canvas = unique_ptr<SwCanvas>(SwCanvas::gen());
+        if (!canvas) return false;
+
+        uint32_t buffer[100 * 100] = {};
+        canvas->target(buffer, 100, 100, 100, ColorSpace::ARGB8888);
+
+        auto shape = Shape::gen();
+        shape->appendCircle(50, 50, 30, 30);
+        shape->fill(255, 255, 255);
+        shape->strokeWidth(10);
+        shape->strokeFill(255, 0, 0);
+        canvas->add(shape);
+        if (canvas->draw() != Result::Success || canvas->sync() != Result::Success) return false;
+        return buffer[50 * 100 + 50] == 0xffffffff;
+    };
+
+    promise<void> restarted;
+    promise<bool> rendered[2];
+
+    REQUIRE(Initializer::init() == Result::Success);
+
+    // The same thread renders before and after the restart
+    thread worker([&]() {
+        rendered[0].set_value(render());
+        restarted.get_future().wait();
+        rendered[1].set_value(render());
+    });
+
+    auto first = rendered[0].get_future().get();
+    auto term = Initializer::term();
+    auto init = Initializer::init();
+    restarted.set_value();
+    auto second = rendered[1].get_future().get();
+    worker.join();
+
+    REQUIRE(first);
+    REQUIRE(term == Result::Success);
+    REQUIRE(init == Result::Success);
+    REQUIRE(second);
     REQUIRE(Initializer::term() == Result::Success);
 }
 
